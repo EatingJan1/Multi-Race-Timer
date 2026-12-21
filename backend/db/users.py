@@ -227,6 +227,37 @@ def load_users():
             pass
 
 
+def load_user(username):
+    """Einen einzelnen Benutzer laden (pro Request statt aller Benutzer). None, wenn unbekannt."""
+    if not isinstance(username, str) or not username:
+        return None
+    init_user_store()
+    conn = None
+    try:
+        conn = get_db_connection()
+        row = conn.execute(
+            "SELECT password, permissions, race_access FROM users WHERE username = ?", (username,)
+        ).fetchone()
+    except Exception as exc:
+        logger.error(f"Error loading user: {exc}")
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+    if row is None:
+        return None
+    try:
+        permissions = json.loads(row["permissions"])
+        race_access = json.loads(row["race_access"])
+    except Exception:
+        permissions = race_access = None
+    user_data = {"password": row["password"], "permissions": permissions, "race_access": race_access}
+    if not isinstance(permissions, dict) or not isinstance(race_access, dict) or not str(row["password"] or '').startswith(('pbkdf2:', 'scrypt:')):
+        # Daten müssen repariert/migriert werden – das erledigt load_users() und speichert es
+        return load_users().get(username)
+    return user_data
+
+
 def save_users(users):
     init_user_store()
     _write_users_to_db(users)

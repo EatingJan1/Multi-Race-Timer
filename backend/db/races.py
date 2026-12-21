@@ -172,6 +172,59 @@ def init_race_store():
 # CRUD
 # ---------------------------------------------------------------------------
 
+def _load_people(conn, safe_name):
+    rows = conn.execute(
+        """
+        SELECT id, name, start_number, tags, start_time, end_time, duration, updated_at
+        FROM participants
+        WHERE race_name = ?
+        ORDER BY start_number ASC
+        """,
+        (safe_name,)
+    ).fetchall()
+
+    people = []
+    for r in rows:
+        try:
+            tags = json.loads(r["tags"])
+            if not isinstance(tags, list):
+                tags = []
+        except Exception:
+            tags = []
+
+        dur = r["duration"]
+        if dur is None and r["start_time"] and r["end_time"]:
+            try:
+                t0 = datetime.datetime.fromisoformat(r["start_time"].replace('Z', '+00:00'))
+                t1 = datetime.datetime.fromisoformat(r["end_time"].replace('Z', '+00:00'))
+                dur = round(max(0.0, (t1 - t0).total_seconds()), 3)
+            except Exception:
+                dur = None
+
+        people.append({
+            "id": r["id"] if r["id"] is not None else str(r["start_number"]),
+            "name": r["name"],
+            "start_number": r["start_number"],
+            "tags": tags,
+            "start_time": r["start_time"],
+            "end_time": r["end_time"],
+            "duration": dur,
+            "updated_at": r["updated_at"],
+        })
+    return people
+
+
+def load_people(race_name):
+    """Nur die Teilnehmer eines Rennens (ohne Einstellungen) – für das Polling."""
+    init_race_store()
+    safe_name = sanitize_race_name(race_name)
+    conn = get_race_db_connection()
+    try:
+        return _load_people(conn, safe_name)
+    finally:
+        conn.close()
+
+
 def load_data(race_name):
     init_race_store()
     safe_name = sanitize_race_name(race_name)
@@ -194,43 +247,7 @@ def load_data(race_name):
             # Auch vor dem Fix gespeichertes Formular-HTML nur bereinigt ausliefern
             settings['form_config'] = sanitize_form_config(settings['form_config'])
 
-        rows = conn.execute(
-            """
-            SELECT id, name, start_number, tags, start_time, end_time, duration
-            FROM participants
-            WHERE race_name = ?
-            ORDER BY start_number ASC
-            """,
-            (safe_name,)
-        ).fetchall()
-
-        people = []
-        for r in rows:
-            try:
-                tags = json.loads(r["tags"])
-                if not isinstance(tags, list):
-                    tags = []
-            except Exception:
-                tags = []
-
-            dur = r["duration"]
-            if dur is None and r["start_time"] and r["end_time"]:
-                try:
-                    t0 = datetime.datetime.fromisoformat(r["start_time"].replace('Z', '+00:00'))
-                    t1 = datetime.datetime.fromisoformat(r["end_time"].replace('Z', '+00:00'))
-                    dur = round(max(0.0, (t1 - t0).total_seconds()), 3)
-                except Exception:
-                    dur = None
-
-            people.append({
-                "id": r["id"] if r["id"] is not None else str(r["start_number"]),
-                "name": r["name"],
-                "start_number": r["start_number"],
-                "tags": tags,
-                "start_time": r["start_time"],
-                "end_time": r["end_time"],
-                "duration": dur,
-            })
+        people = _load_people(conn, safe_name)
 
         return {"people": people, "settings": settings}
     finally:

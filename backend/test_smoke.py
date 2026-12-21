@@ -121,7 +121,7 @@ def test_people_marshalling_and_race_list(admin):
     assert admin.get('/race/list').json() == ['R1']
     people = admin.get('/race/R1/people').json()
     assert [p['name'] for p in people] == ['Anna', 'Ben']
-    assert set(people[0]) == {'id', 'name', 'start_number', 'tags', 'start_time', 'end_time', 'duration'}
+    assert set(people[0]) == {'id', 'name', 'start_number', 'tags', 'start_time', 'end_time', 'duration', 'updated_at'}
 
 
 def test_start_stop_flow(admin):
@@ -481,3 +481,61 @@ def test_cdn_scripts_have_integrity_hashes():
 def test_docker_compose_disables_swagger():
     compose = open(os.path.join(BACKEND_DIR, '..', 'docker-compose.yml'), encoding='utf-8').read()
     assert 'DISABLE_SWAGGER_DOC=${DISABLE_SWAGGER_DOC:-true}' in compose
+
+
+def test_table_save_keeps_concurrent_stop_and_new_registration(env, admin):
+    import time
+    admin.put('/race/Live/full', json={'people': [{'id': '1', 'name': 'Anna', 'start_number': 1},
+                                                  {'id': '2', 'name': 'Ben', 'start_number': 2}],
+                                       'settings': {'displaytype': 'open'}})
+    assert admin.post('/race/Live/start/1', json={'timestamp': '2026-05-01T10:00:00+00:00'}).status_code == 200
+
+    # Gerät A lädt die Liste (Anna läuft)
+    loaded = admin.get('/race/Live/people').json()
+    since = max(p['updated_at'] for p in loaded)
+    time.sleep(0.01)
+
+    # Inzwischen: Gerät B stoppt Anna, eine Online-Anmeldung kommt dazu
+    admin.post('/race/Live/stop/1', json={'timestamp': '2026-05-01T10:00:42+00:00'})
+    admin.post('/race/Live/people/append', json=[{'id': '3', 'name': 'Cleo', 'start_number': 3}])
+
+    # Gerät A benennt Ben um und speichert seine (veraltete) Liste
+    edited = [dict(p) for p in loaded]
+    edited[1]['name'] = 'Benjamin'
+    r = admin.put(f'/race/Live/people?since={since}', json=edited)
+    assert r.status_code == 201, r.text
+    assert r.headers.get('X-Kept-Concurrent-Changes') == '2'
+
+    people = {p['start_number']: p for p in admin.get('/race/Live/people').json()}
+    assert people[1]['duration'] == 42.0            # Stop von Gerät B nicht verloren
+    assert people[2]['name'] == 'Benjamin'          # eigene Änderung übernommen
+    assert people[3]['name'] == 'Cleo'              # neue Anmeldung nicht gelöscht
+
+    # Bewusstes Löschen eines alten Eintrags funktioniert weiterhin
+    loaded = admin.get('/race/Live/people').json()
+    since = max(p['updated_at'] for p in loaded)
+    r = admin.put(f'/race/Live/people?since={since}', json=[p for p in loaded if p['start_number'] != 2])
+    assert sorted(p['start_number'] for p in r.json()) == [1, 3]
+
+    # Ohne since (z. B. Import) wird wie bisher komplett ersetzt
+    r = admin.put('/race/Live/people', json=[{'id': '9', 'name': 'Neu', 'start_number': 9}])
+    assert [p['start_number'] for p in r.json()] == [9]
+
+
+def test_people_endpoint_does_not_load_settings(env, admin, monkeypatch):
+    import db.races
+    def boom(*a, **k):
+        raise AssertionError('load_data darf für /people nicht aufgerufen werden')
+    monkeypatch.setattr(db.races, 'load_data', boom)
+    import routes.race
+    monkeypatch.setattr(routes.race, 'load_data', boom)
+    assert admin.get('/race/R1/people').status_code == 200
+
+
+def test_request_loads_only_current_user(env, admin, monkeypatch):
+    import db.users
+    def boom(*a, **k):
+        raise AssertionError('load_users darf pro Request nicht aufgerufen werden')
+    monkeypatch.setattr(db.users, 'load_users', boom)
+    assert admin.get('/race/list').status_code == 200
+    assert admin.get('/auth/status').json()['logged_in'] is True

@@ -12,7 +12,7 @@ import secrets
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Body, Depends, Request, Response
+from fastapi import APIRouter, Body, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,6 +25,7 @@ from db.races import (
     get_race_db_connection,
     init_race_store,
     load_data,
+    load_people,
     save_data,
 )
 from sanitize import (
@@ -54,6 +55,7 @@ class Person(BaseModel):
     start_time: str | None = None
     end_time: str | None = None
     duration: float | None = None
+    updated_at: str | None = None
 
 
 class TimestampPayload(BaseModel):
@@ -89,21 +91,80 @@ def list_races(user: CurrentUser = Depends(login_required)):
 @router.get('/{race_name}/people', response_model=list[Person])
 def list_people(race_name: str, user: CurrentUser = Depends(permission_required('can_see_all'))):
     """List all people in a specific race from SQLite"""
-    return load_data(race_name)['people']
+    return load_people(race_name)
+
+
+def _parse_ts(value):
+    try:
+        # Unkodiert in der URL wird aus "+00:00" ein Leerzeichen
+        ts = datetime.datetime.fromisoformat(str(value).strip().replace(' ', '+').replace('Z', '+00:00'))
+        return ts if ts.tzinfo else ts.replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def _merge_concurrent_changes(safe_name, people, since):
+    """
+    Die Tabelle schickt beim Speichern die komplette Liste, so wie sie beim Laden war.
+    Was seitdem auf dem Server passiert ist, darf dabei nicht verloren gehen:
+    - Start/Stop von anderen Geräten (Zeiten des Servers gewinnen)
+    - neue Anmeldungen, die in der Liste noch fehlen (bleiben erhalten)
+    """
+    since_ts = _parse_ts(since)
+    if since_ts is None:
+        return people, 0
+    conn = get_race_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT start_number, id, name, tags, start_time, end_time, duration, created_at, updated_at "
+            "FROM participants WHERE race_name = ?",
+            (safe_name,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    incoming = {p['start_number']: p for p in people}
+    kept = 0
+    for r in rows:
+        updated = _parse_ts(r['updated_at'])
+        created = _parse_ts(r['created_at'])
+        if r['start_number'] in incoming:
+            if updated and updated > since_ts:
+                p = incoming[r['start_number']]
+                p['start_time'], p['end_time'], p['duration'] = r['start_time'], r['end_time'], r['duration']
+                kept += 1
+        elif created and created > since_ts:
+            try:
+                tags = json.loads(r['tags'])
+            except (TypeError, ValueError):
+                tags = []
+            people.append({
+                'id': r['id'] or str(r['start_number']), 'name': r['name'], 'start_number': r['start_number'],
+                'tags': tags if isinstance(tags, list) else [],
+                'start_time': r['start_time'], 'end_time': r['end_time'], 'duration': r['duration'],
+            })
+            kept += 1
+    return people, kept
 
 
 @router.put('/{race_name}/people', status_code=201)
 def replace_people(
     race_name: str,
+    response: Response,
     payload: Any = Body(...),
+    since: str | None = Query(default=None, description="Stand der Liste beim Laden (neuestes updated_at)"),
     user: CurrentUser = Depends(permission_required('can_edit_participants')),
 ):
     """Import or update people in a specific race in SQLite"""
+    safe_name = sanitize_race_name(race_name)
     people = sanitize_people(payload)
-    data = load_data(race_name)
+    people, kept = _merge_concurrent_changes(safe_name, people, since)
+    data = load_data(safe_name)
     data['people'] = people
-    save_data(race_name, data)
-    return data['people']
+    save_data(safe_name, data)
+    if kept:
+        response.headers['X-Kept-Concurrent-Changes'] = str(kept)
+    return load_people(safe_name)
 
 
 @router.post('/{race_name}/people/append', status_code=201, response_model=list[Person])

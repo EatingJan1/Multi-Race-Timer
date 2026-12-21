@@ -136,6 +136,7 @@ function renderTable() {
     }
 
     if (editMode && currentRace) setupEditCheckboxes();
+    if (typeof refreshLiveTimers === 'function') refreshLiveTimers();
 }
 
 /* ── Bulk-Selektion ──────────────────────────────────────────── */
@@ -277,12 +278,28 @@ if (resetColumnsBtn) resetColumnsBtn.onclick = () => {
     }
 };
 
+/* ── Teilnehmerliste speichern ───────────────────────────────── */
+// Schickt die komplette Liste mit dem Stand beim Laden (since). Das Backend übernimmt dann
+// Start/Stop anderer Geräte und neue Anmeldungen, die seitdem passiert sind, statt sie zu löschen.
+async function savePeopleList() {
+    const query = participantsLoadedAt ? `?since=${encodeURIComponent(participantsLoadedAt)}` : '';
+    try {
+        return await apiCall(`/${currentRace}/people${query}`, 'PUT', participants);
+    } finally {
+        participantsSnapshot = '';   // nächste Abfrage auf jeden Fall neu zeichnen (auch nach Fehler)
+    }
+}
+
 /* ── Race sessions / participants fetch ──────────────────────── */
 async function fetchSessions() {
     const sessionSelect = document.getElementById('sessionSelect');
     if (!sessionSelect) return [];
     try {
         const sessions = await apiCall('/list', 'GET');
+        // Nur neu aufbauen, wenn sich die Liste geändert hat (sonst schließt sich z. B. ein offenes Dropdown)
+        const key = JSON.stringify(sessions);
+        if (sessionSelect.dataset.sessionsKey === key) return sessions;
+        sessionSelect.dataset.sessionsKey = key;
         const prevValue = sessionSelect.value;
         sessionSelect.innerHTML = '<option value="">-- Lauf wählen --</option>';
         sessions.forEach(s => {
@@ -301,12 +318,21 @@ async function fetchSessions() {
 async function fetchParticipants() {
     if (!currentRace) {
         participants = [];
+        participantsSnapshot = '';
+        participantsLoadedAt = null;
         renderTable();
         updateActiveDisplay();
         return;
     }
     try {
-        participants = await apiCall(`/${currentRace}/people`, 'GET');
+        const raceAtRequest = currentRace;
+        const fresh = await apiCall(`/${raceAtRequest}/people`, 'GET');
+        if (raceAtRequest !== currentRace) return;   // Rennen wurde inzwischen gewechselt
+        const snapshot = raceAtRequest + '|' + JSON.stringify(fresh);
+        if (snapshot === participantsSnapshot) return;   // nichts geändert → nicht neu zeichnen
+        participantsSnapshot = snapshot;
+        participants = fresh;
+        participantsLoadedAt = fresh.reduce((max, p) => (p.updated_at && p.updated_at > max ? p.updated_at : max), '') || null;
         updateTagFilter();
         renderTable();
         updateActiveDisplay();
@@ -468,7 +494,7 @@ if (saveParticipantBtn) {
             p.duration = (durationVal !== null && durationVal > 0) ? durationVal : null;
         }
         participants.sort((a, b) => a.start_number - b.start_number);
-        await apiCall(`/${currentRace}/people`, 'PUT', participants);
+        await savePeopleList();
         document.getElementById('editParticipantModal').classList.remove('active');
         await fetchParticipants();
     };
@@ -477,7 +503,7 @@ if (saveParticipantBtn) {
 window.deleteParticipant = async (index) => {
     if (!confirm(`Teilnehmer ${participants[index].name} wirklich löschen?`)) return;
     participants.splice(index, 1);
-    await apiCall(`/${currentRace}/people`, 'PUT', participants);
+    await savePeopleList();
     await fetchParticipants();
 };
 
@@ -489,7 +515,7 @@ if (bulkDeleteBtn) {
         if (indices.length === 0) return;
         if (!confirm(`${indices.length} Teilnehmer wirklich löschen?`)) return;
         indices.sort((a, b) => b - a).forEach(i => participants.splice(i, 1));
-        try { await apiCall(`/${currentRace}/people`, 'PUT', participants); }
+        try { await savePeopleList(); }
         catch (e) { showToast('Fehler beim Löschen: ' + e.message, 'error'); }
         await fetchParticipants();
     };
@@ -531,7 +557,7 @@ if (bulkTagApplyBtn) {
             if (!participants[i].tags) participants[i].tags = [];
             newTags.forEach(tag => { if (!participants[i].tags.includes(tag)) participants[i].tags.push(tag); });
         });
-        try { await apiCall(`/${currentRace}/people`, 'PUT', participants); }
+        try { await savePeopleList(); }
         catch (e) { showToast('Fehler beim Speichern: ' + e.message, 'error'); }
         if (bulkTagPopover) bulkTagPopover.style.display = 'none';
         if (bulkTagInput) bulkTagInput.value = '';

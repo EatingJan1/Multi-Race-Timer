@@ -4,17 +4,35 @@
 
 const startAudio = new Audio('race-start-beeps-125125.mp3');
 
-/* ── Live-Timer Interval ─────────────────────────────────────── */
-setInterval(() => {
-    const mainTimer = document.getElementById('mainTimer');
-    if (activeIndex !== -1 && participants[activeIndex]) {
-        const p = participants[activeIndex];
-        if (p.start_time && !p.end_time) updateLiveTimerDisplay(p.start_time, mainTimer);
+/* ── Live-Timer ──────────────────────────────────────────────── */
+// Läuft per requestAnimationFrame (pausiert automatisch in versteckten Tabs) und nur,
+// solange jemand läuft. Die Zeilen-Timer werden nach jedem renderTable() einmal gesucht,
+// nicht bei jedem Tick. Aktualisiert wird höchstens alle 50 ms.
+let _liveRowTimers = [];
+let _liveTimerFrame = null;
+let _liveTimerLast = 0;
+
+function refreshLiveTimers() {
+    _liveRowTimers = [...document.querySelectorAll('.row-live-timer')];
+    const p = participants[activeIndex];
+    const mainRunning = activeIndex !== -1 && p && p.start_time && !p.end_time;
+    if ((_liveRowTimers.length > 0 || mainRunning) && _liveTimerFrame === null) {
+        _liveTimerFrame = requestAnimationFrame(liveTimerTick);
     }
-    document.querySelectorAll('.row-live-timer').forEach(span => {
-        updateLiveTimerDisplay(span.dataset.start, span);
-    });
-}, 100);
+}
+
+function liveTimerTick(now) {
+    const p = participants[activeIndex];
+    const mainRunning = activeIndex !== -1 && p && p.start_time && !p.end_time;
+    if (!mainRunning && _liveRowTimers.length === 0) { _liveTimerFrame = null; return; }
+
+    if (now - _liveTimerLast >= 50) {
+        _liveTimerLast = now;
+        if (mainRunning) updateLiveTimerDisplay(p.start_time, document.getElementById('mainTimer'));
+        _liveRowTimers.forEach(span => updateLiveTimerDisplay(span.dataset.start, span));
+    }
+    _liveTimerFrame = requestAnimationFrame(liveTimerTick);
+}
 
 function updateLiveTimerDisplay(startTimeIso, element) {
     if (!element || !startTimeIso) return;
@@ -82,6 +100,7 @@ function updateActiveDisplay() {
         }
         if (mainTimer) mainTimer.textContent = p.duration ? p.duration.toFixed(1) + 's' : '00:00:00.0';
     }
+    refreshLiveTimers();
 }
 
 /* ── Start/Stop Hauptaktion ──────────────────────────────────── */
@@ -123,16 +142,32 @@ async function handleMainAction() {
 }
 
 /* ── Polling ─────────────────────────────────────────────────── */
+// Alle 2 s die Teilnehmer, die Rennliste nur jede 5. Runde (10 s). In einem versteckten
+// Tab wird nicht abgefragt; beim Zurückkehren sofort einmal aktualisiert.
+let _pollTick = 0;
+let _pollRunning = false;
+
+async function pollOnce(force = false) {
+    const adminApp = document.getElementById('adminApp');
+    if (_pollRunning || document.hidden || !adminApp || adminApp.style.display !== 'block') return;
+    _pollRunning = true;   // keine überlappenden Abfragen bei langsamem Netz
+    try {
+        if (force || _pollTick % 5 === 0) await fetchSessions();
+        if (currentRace && !editMode) await fetchParticipants();
+        _pollTick++;
+    } finally {
+        _pollRunning = false;
+    }
+}
+
 function startPolling() {
     if (pollInterval) clearInterval(pollInterval);
-    pollInterval = setInterval(async () => {
-        const adminApp = document.getElementById('adminApp');
-        if (adminApp && adminApp.style.display === 'block') {
-            await fetchSessions();
-            if (currentRace && !editMode) await fetchParticipants();
-        }
-    }, 2000);
+    pollInterval = setInterval(() => pollOnce(), 2000);
 }
+
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && pollInterval) pollOnce(true);
+});
 
 /* ── Keyboard navigation ─────────────────────────────────────── */
 window.onkeydown = (e) => {

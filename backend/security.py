@@ -19,7 +19,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from config import TRUST_PROXY_HEADERS, abort
-from db.users import load_users
+from db.users import load_user
 from sanitize import effective_race_permission, sanitize_race_name
 
 
@@ -150,7 +150,7 @@ def optional_user(request: Request):
     username = request.session.get('user')
     if not username:
         return None
-    user_data = load_users().get(username)
+    user_data = load_user(username)
     if not user_data or not constant_time_equals(request.session.get('pwv') or '', password_fingerprint(user_data)):
         # Benutzer gelöscht oder Passwort geändert -> Session ungültig machen
         request.session.clear()
