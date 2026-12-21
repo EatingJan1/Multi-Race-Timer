@@ -19,6 +19,8 @@ services:
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1,http://localhost:80,http://127.0.0.1:80}
       - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-false}
       - DISABLE_SELF_UPDATE=true
+      # nginx (frontend) ist genau ein Proxy davor: echte Client-IP für Login-Sperre und Rate-Limits
+      - TRUST_PROXY_HEADERS=${TRUST_PROXY_HEADERS:-true}
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

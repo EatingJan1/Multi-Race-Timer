@@ -13,6 +13,7 @@ from sanitize import (
     sanitize_race_name,
     sanitize_settings,
     sanitize_people,
+    sanitize_form_config,
     safe_join_under,
 )
 
@@ -189,6 +190,9 @@ def load_data(race_name):
                 settings = {"displaytype": "hidden", "form_config": []}
         except Exception:
             settings = {"displaytype": "hidden", "form_config": []}
+        if 'form_config' in settings:
+            # Auch vor dem Fix gespeichertes Formular-HTML nur bereinigt ausliefern
+            settings['form_config'] = sanitize_form_config(settings['form_config'])
 
         rows = conn.execute(
             """

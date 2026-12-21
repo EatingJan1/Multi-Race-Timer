@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from config import TRUST_PROXY_HEADERS, abort
 from db.users import load_users
+from sanitize import effective_race_permission, sanitize_race_name
 
 
 # ---------------------------------------------------------------------------
@@ -169,17 +170,13 @@ def permission_required(perm: str):
         race_name = request.path_params.get('race_name')
 
         if race_name:
-            if permissions.get('can_see_all'):
-                if race_name in race_access:
-                    if not race_access[race_name].get(perm):
-                        abort(403, f"Permission denied for race {race_name} (Override): {perm}")
-                elif not permissions.get(perm):
-                    abort(403, f"Global permission denied for race {race_name}: {perm}")
-            else:
-                if race_name not in race_access:
-                    abort(403, f"No access to race: {race_name}")
-                if not race_access[race_name].get(perm):
-                    abort(403, f"Permission denied for race {race_name}: {perm}")
+            # Gleiche Normalisierung wie in der Datenbank, sonst greift z. B. "R1." auf R1 zu,
+            # ohne dass ein Verbot in race_access["R1"] gilt.
+            race_name = sanitize_race_name(race_name)
+            if not permissions.get('can_see_all') and race_name not in race_access:
+                abort(403, f"No access to race: {race_name}")
+            if not effective_race_permission(permissions, race_access, race_name, perm):
+                abort(403, f"Permission denied for race {race_name}: {perm}")
         elif not permissions.get(perm):
             abort(403, f"Global permission denied: {perm}")
 

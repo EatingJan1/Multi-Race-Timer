@@ -267,3 +267,102 @@ def test_swagger_docs_at_root(env):
     c = env['TestClient'](env['app'])
     assert c.get('/').status_code == 200
     assert '/race/{race_name}/start/{start_number}' in c.get('/openapi.json').json()['paths']
+
+
+# --------------------------------------------------------------------------- Sicherheitslücken (Regression)
+
+def _add_users(**users):
+    from db.users import hash_password, load_users, save_users
+    all_users = load_users()
+    for name, (password, permissions, race_access) in users.items():
+        all_users[name] = {'password': hash_password(password), 'permissions': permissions,
+                           'race_access': race_access}
+    save_users(all_users)
+
+
+def test_form_config_html_is_sanitized(env, admin):
+    _add_users(helper=('helperpass1', {'can_see_all': True, 'can_edit_settings': True}, {}))
+    h = env['login']('helper', 'helperpass1')
+    evil = {'content': '<img src=x onerror="alert(1)"><script>alert(2)</script>'
+                       '<a href="javascript:alert(3)">x</a><svg onload=alert(4)></svg>'
+                       '<input type="text" class="form-input-inline" data-field-name="Verein" placeholder="Verein">'
+                       '<div class="form-line" contenteditable="false" style="height:2px"></div>'
+                       '<img src="data:image/png;base64,AAAA">',
+            'footer': '<b onclick="alert(5)">Fuß</b>', 'footerEnabled': True}
+    r = h.post('/race/R1/settings', json={'displaytype': 'public', 'form_config': evil})
+    assert r.status_code == 200, r.text
+
+    pub = env['TestClient'](env['app']).get('/public/settings/R1').json()['form_config']
+    html = pub['content'] + pub['footer']
+    for bad in ('onerror', '<script', 'javascript:', '<svg', 'onload', 'onclick', 'src="x"'):
+        assert bad not in html, bad
+    # Was der Designer erzeugt, bleibt erhalten
+    assert 'data-field-name="Verein"' in html
+    assert 'class="form-line"' in html and 'style="height:2px"' in html
+    assert 'src="data:image/png;base64,AAAA"' in html
+    assert '<b>Fuß</b>' in pub['footer']
+
+
+def test_form_config_stored_before_fix_is_sanitized_on_read(env, admin):
+    import json
+    from db.races import get_race_db_connection
+    conn = get_race_db_connection()
+    with conn:
+        conn.execute("UPDATE races SET settings = ? WHERE name = 'R1'",
+                     (json.dumps({'displaytype': 'public', 'form_config': {'content': '<img src=x onerror=alert(1)>'}}),))
+    conn.close()
+    content = env['TestClient'](env['app']).get('/public/settings/R1').json()['form_config']['content']
+    assert 'onerror' not in content
+
+
+def test_manager_cannot_grant_race_permissions_he_lacks(env, admin):
+    _add_users(racemgr=('racemgrpass1', {'can_manage_users': True}, {'R1': {'can_see_all': True}}))
+    m = env['login']('racemgr', 'racemgrpass1')
+    r = m.post('/auth/users', json={'username': 'sock', 'password': 'sockpass123', 'permissions': {},
+                                    'race_access': {'R1': {'can_see_all': True, 'can_edit_settings': True}}})
+    assert r.status_code == 403
+    r = m.post('/auth/users', json={'username': 'sock', 'password': 'sockpass123', 'permissions': {},
+                                    'race_access': {'R1': {'is_admin': True}}})
+    assert r.status_code == 403
+    # Was er selbst hat, darf er weitergeben
+    r = m.post('/auth/users', json={'username': 'sock', 'password': 'sockpass123', 'permissions': {},
+                                    'race_access': {'R1': {'can_see_all': True, 'can_edit_settings': False}}})
+    assert r.status_code == 200, r.text
+
+
+def test_race_override_cannot_be_bypassed_by_name_variant(env, admin):
+    _add_users(limited=('limitedpass1', {'can_see_all': True, 'can_start': True},
+                        {'R1': {'can_see_all': True, 'can_start': False}}))
+    c = env['login']('limited', 'limitedpass1')
+    for name in ('R1', 'R1.', 'R1..', ' R1', 'R1%20', 'R!1'):
+        r = c.post(f'/race/{name}/start/1')
+        assert r.status_code == 403, (name, r.status_code)
+    # Normalisierung gilt auch für Zugriffe ohne can_see_all
+    r = env['login']('timer', 'timerpass1').post('/race/R1./start/2')
+    assert r.status_code == 200, r.text
+
+
+def test_lockout_is_per_client_ip_behind_proxy(env, admin, monkeypatch):
+    import security
+    monkeypatch.setattr(security, 'TRUST_PROXY_HEADERS', True)
+    env['limiter']._hits.clear()
+    env['limiter']._failures.clear()
+    attacker = env['TestClient'](env['app'])
+    for _ in range(6):
+        attacker.post('/auth/login', json={'username': 'admin', 'password': 'falsch'},
+                      headers={'X-Forwarded-For': '203.0.113.7'})
+    r = attacker.post('/auth/login', json={'username': 'admin', 'password': 'adminpass1'},
+                      headers={'X-Forwarded-For': '203.0.113.7'})
+    assert r.status_code == 429
+    # Ein gefälschter erster Eintrag hilft nicht: es zählt der von nginx angehängte letzte
+    r = env['TestClient'](env['app']).post('/auth/login', json={'username': 'admin', 'password': 'adminpass1'},
+                                           headers={'X-Forwarded-For': '198.51.100.1, 203.0.113.7'})
+    assert r.status_code == 429
+    r = env['TestClient'](env['app']).post('/auth/login', json={'username': 'admin', 'password': 'adminpass1'},
+                                           headers={'X-Forwarded-For': '198.51.100.2'})
+    assert r.status_code == 200, r.text
+
+
+def test_docker_compose_trusts_nginx_proxy():
+    compose = open(os.path.join(BACKEND_DIR, '..', 'docker-compose.yml'), encoding='utf-8').read()
+    assert 'TRUST_PROXY_HEADERS=${TRUST_PROXY_HEADERS:-true}' in compose

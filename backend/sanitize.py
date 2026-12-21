@@ -5,6 +5,8 @@ import datetime
 import json
 import os
 
+import nh3
+
 from config import (
     abort,
     MAX_JSON_NAME_LENGTH,
@@ -131,6 +133,9 @@ def sanitize_settings(settings):
         if settings['displaytype'] not in allowed_displaytypes:
             settings['displaytype'] = 'hidden'
 
+    if 'form_config' in settings:
+        settings['form_config'] = sanitize_form_config(settings['form_config'])
+
     if 'start_num_min' in settings:
         try:
             settings['start_num_min'] = int(settings['start_num_min'])
@@ -144,6 +149,71 @@ def sanitize_settings(settings):
             settings['start_num_max'] = 9999
 
     return settings
+
+
+# ---------------------------------------------------------------------------
+# Formular-HTML (Designer) – nur das, was der Formular-Designer erzeugt
+# ---------------------------------------------------------------------------
+
+_FORM_TAGS = {
+    'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'sub', 'sup', 'br', 'hr',
+    'p', 'div', 'span', 'font', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    'ul', 'ol', 'li', 'blockquote', 'img', 'input', 'select', 'option',
+}
+_FORM_ATTRIBUTES = {
+    '*': {'class', 'style', 'align', 'contenteditable'},
+    'font': {'face', 'size', 'color'},
+    'img': {'src', 'alt', 'width', 'height'},
+    'input': {'type', 'placeholder'},
+    'option': {'value', 'selected'},
+}
+_FORM_STYLE_PROPERTIES = {
+    'color', 'background-color', 'text-align', 'font-size', 'font-family',
+    'font-weight', 'font-style', 'text-decoration', 'line-height',
+    'left', 'top', 'width', 'height', 'max-width',
+    'margin', 'margin-top', 'margin-bottom', 'margin-left', 'margin-right',
+    'padding', 'border', 'border-top', 'border-bottom', 'display',
+}
+
+
+def _form_attribute_filter(tag, attr, value):
+    if tag == 'img' and attr == 'src':
+        # Logos kommen als data:image/… (Upload im Designer) oder per https.
+        if not (value.startswith('data:image/') or value.startswith('https://')):
+            return None
+    if tag == 'input' and attr == 'type' and value not in ('text', 'checkbox'):
+        return 'text'
+    return value
+
+
+def sanitize_form_html(html):
+    if not isinstance(html, str):
+        return ''
+    return nh3.clean(
+        html,
+        tags=_FORM_TAGS,
+        attributes=_FORM_ATTRIBUTES,
+        generic_attribute_prefixes={'data-'},
+        attribute_filter=_form_attribute_filter,
+        filter_style_properties=_FORM_STYLE_PROPERTIES,
+        url_schemes={'https', 'data'},
+        link_rel=None,
+    )
+
+
+def sanitize_form_config(config):
+    """Bereinigt form_config (Designer-HTML), das öffentlich per innerHTML angezeigt wird."""
+    if isinstance(config, str):
+        return sanitize_form_html(config)
+    if not isinstance(config, dict):
+        return []
+    clean = dict(config)
+    for key in ('content', 'footer'):
+        if key in clean:
+            clean[key] = sanitize_form_html(clean[key])
+    if 'footerEnabled' in clean:
+        clean['footerEnabled'] = bool(clean['footerEnabled'])
+    return clean
 
 
 # ---------------------------------------------------------------------------
@@ -167,6 +237,15 @@ def sanitize_permissions_dict(raw_perms, is_admin_caller, current_user_perms):
     return cleaned
 
 
+def effective_race_permission(permissions, race_access, race_name, perm):
+    """Ob ein (Nicht-Admin-)Benutzer `perm` für `race_name` hat – dieselbe Logik wie permission_required."""
+    if permissions.get('can_see_all'):
+        if race_name in race_access:
+            return bool(race_access[race_name].get(perm))
+        return bool(permissions.get(perm))
+    return race_name in race_access and bool(race_access[race_name].get(perm))
+
+
 def sanitize_race_access_dict(raw_race_access, is_admin_caller, current_user_race_access, current_user_perms):
     if not isinstance(raw_race_access, dict):
         abort(400, 'race_access must be a dictionary')
@@ -178,9 +257,18 @@ def sanitize_race_access_dict(raw_race_access, is_admin_caller, current_user_rac
         if not is_admin_caller and not current_user_perms.get('can_see_all'):
             if safe_rname not in current_user_race_access:
                 abort(403, f"Cannot assign access to race '{safe_rname}' that you cannot access.")
-        cleaned[safe_rname] = {
-            k: bool(v) for k, v in perms.items() if k in ALLOWED_PERMISSION_KEYS
-        }
+        entry = {}
+        for k, v in perms.items():
+            if k not in ALLOWED_PERMISSION_KEYS:
+                continue
+            bool_val = bool(v)
+            if bool_val and not is_admin_caller:
+                if k == 'is_admin':
+                    abort(403, 'Only administrators can grant admin status.')
+                if not effective_race_permission(current_user_perms, current_user_race_access, safe_rname, k):
+                    abort(403, f"Cannot grant permission '{k}' for race '{safe_rname}' which you do not possess.")
+            entry[k] = bool_val
+        cleaned[safe_rname] = entry
     return cleaned
 
 
