@@ -108,7 +108,8 @@ app.add_middleware(
     allow_origins=sorted(ALLOWED_ORIGINS),
     allow_credentials=True,
     allow_methods=['GET', 'PUT', 'POST', 'DELETE', 'OPTIONS'],
-    allow_headers=['Content-Type', 'Authorization', 'X-Kiosk-Key'],
+    allow_headers=['Content-Type', 'Authorization', 'X-Kiosk-Key', 'If-None-Match'],
+    expose_headers=['ETag'],
 )
 app.add_middleware(SecurityHeadersMiddleware)
 

@@ -5,6 +5,7 @@ import base64
 import binascii
 import csv
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -89,9 +90,21 @@ def list_races(user: CurrentUser = Depends(login_required)):
 # ---------------------------------------------------------------------------
 
 @router.get('/{race_name}/people', response_model=list[Person])
-def list_people(race_name: str, user: CurrentUser = Depends(permission_required('can_see_all'))):
-    """List all people in a specific race from SQLite"""
-    return load_people(race_name)
+def list_people(
+    race_name: str,
+    request: Request,
+    user: CurrentUser = Depends(permission_required('can_see_all')),
+):
+    """List all people in a specific race from SQLite.
+    Mit ETag: schickt das Gerät den letzten ETag in If-None-Match und hat sich nichts
+    geändert, kommt nur 304 ohne Inhalt zurück (Polling alle 2 s)."""
+    body = json.dumps(load_people(race_name), ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+    headers = {'ETag': etag, 'Cache-Control': 'private, no-cache'}
+    if_none_match = request.headers.get('if-none-match', '')
+    if etag in [t.strip().removeprefix('W/') for t in if_none_match.split(',')]:
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type='application/json', headers=headers)
 
 
 def _parse_ts(value):

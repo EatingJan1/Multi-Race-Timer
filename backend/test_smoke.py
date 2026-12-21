@@ -539,3 +539,40 @@ def test_request_loads_only_current_user(env, admin, monkeypatch):
     monkeypatch.setattr(db.users, 'load_users', boom)
     assert admin.get('/race/list').status_code == 200
     assert admin.get('/auth/status').json()['logged_in'] is True
+
+
+def test_public_time_for_clock_sync(env):
+    client = env['TestClient'](env['app'])
+    import time
+    before = time.time() * 1000
+    r = client.get('/public/time')
+    after = time.time() * 1000
+    assert r.status_code == 200
+    assert r.headers['cache-control'] == 'no-store'
+    assert before - 5 <= r.json()['ms'] <= after + 5
+
+
+def test_people_etag_returns_304_when_unchanged(env, admin):
+    r1 = admin.get('/race/R1/people')
+    etag = r1.headers['etag']
+    assert etag.startswith('"') and r1.json()
+    r2 = admin.get('/race/R1/people', headers={'If-None-Match': etag})
+    assert r2.status_code == 304 and r2.content == b'' and r2.headers['etag'] == etag
+    # Nach einer Änderung (Start) gibt es wieder Daten mit neuem ETag
+    admin.post('/race/R1/start/1', json={'timestamp': '2026-01-01T10:00:00Z'})
+    r3 = admin.get('/race/R1/people', headers={'If-None-Match': etag})
+    assert r3.status_code == 200 and r3.headers['etag'] != etag
+    # Ohne Berechtigung kein 304-Leck
+    assert env['TestClient'](env['app']).get('/race/R1/people', headers={'If-None-Match': etag}).status_code == 401
+
+
+def test_cors_allows_etag_polling(env):
+    client = env['TestClient'](env['app'])
+    origin = 'http://localhost:8000'
+    r = client.options('/race/R1/people', headers={
+        'Origin': origin, 'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'content-type,if-none-match'})
+    assert r.status_code == 200
+    assert 'if-none-match' in r.headers['access-control-allow-headers'].lower()
+    r = client.get('/public/info', headers={'Origin': origin})
+    assert 'etag' in r.headers.get('access-control-expose-headers', '').lower()

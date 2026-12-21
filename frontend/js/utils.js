@@ -115,3 +115,38 @@ function compareVersionTags(currentTag, latestTag) {
     }
     return 0;
 }
+
+/* ── Uhrabgleich mit dem Server ──────────────────────────────── */
+// Start und Stopp kommen oft von verschiedenen Geräten. Damit deren Uhrenunterschied nicht
+// in die Laufzeit eingeht, rechnen alle Geräte mit der Serverzeit: Versatz nach dem
+// NTP-Prinzip messen (mehrere Proben, die mit der kürzesten Laufzeit zählt).
+let clockOffsetMs = 0;          // Serverzeit − Gerätezeit
+let clockAccuracyMs = null;     // halbe Laufzeit der besten Probe; null = noch nicht abgeglichen
+let clockSyncedAt = 0;
+
+function serverNow() {
+    return Date.now() + clockOffsetMs;
+}
+
+async function syncClock(samples = 5) {
+    let best = null;
+    for (let i = 0; i < samples; i++) {
+        try {
+            const t0 = Date.now();
+            const p0 = performance.now();
+            const res = await fetch(`${PUBLIC_BASE}/time`, { cache: 'no-store' });
+            const p1 = performance.now();
+            if (!res.ok) continue;
+            const { ms } = await res.json();
+            const rtt = p1 - p0;
+            if (typeof ms !== 'number') continue;
+            if (!best || rtt < best.rtt) best = { rtt, offset: ms - (t0 + rtt / 2) };
+        } catch (e) { /* nächste Probe */ }
+    }
+    if (best) {
+        clockOffsetMs = Math.round(best.offset);
+        clockAccuracyMs = Math.round(best.rtt / 2);
+        clockSyncedAt = Date.now();
+    }
+    return best;
+}

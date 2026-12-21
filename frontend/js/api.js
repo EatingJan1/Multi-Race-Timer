@@ -2,7 +2,11 @@
  * js/api.js – Zentraler fetch-Wrapper für alle API-Calls
  */
 
-async function apiCall(endpoint, method, body = null, base = API_BASE) {
+// options.headers: zusätzliche Header; options.onResponse(res): z. B. um den ETag zu lesen.
+// Antwortet der Server 304 (Not Modified), liefert apiCall API_NOT_MODIFIED.
+const API_NOT_MODIFIED = Symbol('not-modified');
+
+async function apiCall(endpoint, method, body = null, base = API_BASE, options = {}) {
     const backendError = document.getElementById('backendError');
     const loginModal   = document.getElementById('loginModal');
     const adminApp     = document.getElementById('adminApp');
@@ -11,9 +15,10 @@ async function apiCall(endpoint, method, body = null, base = API_BASE) {
     try {
         const res = await fetch(`${base}${endpoint}`, {
             method,
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
             body: body ? JSON.stringify(body) : null,
             credentials: 'include',
+            ...(options.headers ? { cache: 'no-store' } : {}),
         });
 
         if (backendError) backendError.style.display = 'none';
@@ -32,6 +37,8 @@ async function apiCall(endpoint, method, body = null, base = API_BASE) {
             apiErr.status = res.status;
             throw apiErr;
         }
+        if (options.onResponse) options.onResponse(res);
+        if (res.status === 304) return API_NOT_MODIFIED;
         if (res.status === 204) return null;
 
         return await res.json();

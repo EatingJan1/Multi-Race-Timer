@@ -37,7 +37,7 @@ function liveTimerTick(now) {
 function updateLiveTimerDisplay(startTimeIso, element) {
     if (!element || !startTimeIso) return;
     const start = new Date(startTimeIso).getTime();
-    const diff  = Date.now() - start;
+    const diff  = Math.round(serverNow() - start);
     if (diff < 0) return;
 
     const hours = Math.floor(diff / 3600000);
@@ -112,16 +112,20 @@ async function handleMainAction() {
     if (isReady && !hasPermission('can_start')) { showToast('Fehlende Berechtigung: Starten', 'warning'); return; }
     if (!isReady && !hasPermission('can_stop'))  { showToast('Fehlende Berechtigung: Stoppen', 'warning'); return; }
 
-    const now = new Date().toISOString();
+    // Zeitstempel in Serverzeit (Uhrabgleich), damit Start- und Stopp-Gerät zusammenpassen
+    const now = new Date(serverNow()).toISOString();
     const mainActionBtn = document.getElementById('mainActionBtn');
 
     if (!p.start_time || p.end_time) {
         if (startMode === 'delayed') {
             if (mainActionBtn) { mainActionBtn.disabled = true; mainActionBtn.textContent = 'WARTE AUF START...'; }
+            // Startzeit jetzt festlegen (Tastendruck + 3 s = Startsignal im Ton). Der Timer unten
+            // sendet sie nur noch; verspätet er sich (Hintergrund-Tab, langsames Gerät), stimmt sie trotzdem.
+            const startAt = new Date(serverNow() + 3000).toISOString();
+            startAudio.currentTime = 0;
             startAudio.play();
             setTimeout(async () => {
-                const delayedNow = new Date().toISOString();
-                await apiCall(`/${currentRace}/start/${p.start_number}`, 'POST', { timestamp: delayedNow });
+                await apiCall(`/${currentRace}/start/${p.start_number}`, 'POST', { timestamp: startAt });
                 if (mainActionBtn) mainActionBtn.disabled = false;
                 await fetchParticipants();
             }, 3000);
@@ -153,6 +157,7 @@ async function pollOnce(force = false) {
     _pollRunning = true;   // keine überlappenden Abfragen bei langsamem Netz
     try {
         if (force || _pollTick % 5 === 0) await fetchSessions();
+        if (Date.now() - _clockLastAttempt > 5 * 60 * 1000) syncClockAndWarn();
         if (currentRace && !editMode) await fetchParticipants();
         _pollTick++;
     } finally {
@@ -163,6 +168,27 @@ async function pollOnce(force = false) {
 function startPolling() {
     if (pollInterval) clearInterval(pollInterval);
     pollInterval = setInterval(() => pollOnce(), 2000);
+    syncClockAndWarn();
+}
+
+// Uhr beim Start und danach alle 5 Minuten (bzw. nach dem Zurückkehren in den Tab) abgleichen
+let _clockWarned = false;
+let _clockLastAttempt = 0;
+async function syncClockAndWarn() {
+    _clockLastAttempt = Date.now();   // auch bei Fehlschlag erst in 5 min erneut versuchen
+    const best = await syncClock();
+    const mainTimer = document.getElementById('mainTimer');
+    if (!best) {
+        if (mainTimer) mainTimer.title = 'Uhrabgleich mit dem Server fehlgeschlagen – es wird die Geräteuhr verwendet';
+        return;
+    }
+    if (mainTimer) {
+        mainTimer.title = `Uhr mit Server abgeglichen (Genauigkeit ±${clockAccuracyMs} ms, Geräteuhr weicht ${(clockOffsetMs / 1000).toFixed(2)} s ab)`;
+    }
+    if (Math.abs(clockOffsetMs) > 2000 && !_clockWarned) {
+        _clockWarned = true;
+        showToast(`Die Uhr dieses Geräts weicht ${Math.abs(clockOffsetMs / 1000).toFixed(1)} s von der Serverzeit ab. Zeiten werden automatisch korrigiert.`, 'warning');
+    }
 }
 
 document.addEventListener('visibilitychange', () => {

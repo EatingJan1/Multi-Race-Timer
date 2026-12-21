@@ -47,6 +47,14 @@ def _check_kiosk_key(settings: dict, provided_key) -> None:
 # Info
 # ---------------------------------------------------------------------------
 
+@router.get('/time')
+def public_time(response: Response):
+    """Serverzeit für den Uhrabgleich der Zeitnehmer-Geräte (Millisekunden seit 1970, UTC)"""
+    response.headers['Cache-Control'] = 'no-store'
+    now = datetime.datetime.now(datetime.timezone.utc)
+    return {'ms': int(now.timestamp() * 1000), 'iso': now.isoformat()}
+
+
 @router.get('/info')
 def public_info(request: Request):
     """Get public application information (version, storage, runtime)"""

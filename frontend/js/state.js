@@ -11,7 +11,8 @@ let currentTag          = '';
 let currentRaceSettings = {};
 let pollInterval        = null;
 let participantsLoadedAt = null;   // neuestes updated_at der geladenen Liste (für sicheres Speichern)
-let participantsSnapshot = '';     // Rohdaten der letzten Abfrage – unverändert = nicht neu zeichnen
+let participantsSnapshot = '';
+let participantsEtag     = '';     // "<Rennen>|<ETag>" der letzten Antwort     // Rohdaten der letzten Abfrage – unverändert = nicht neu zeichnen
 
 /* ── Start/Edit-Modus ─────────────────────────────────────────── */
 let startMode  = localStorage.getItem('startMode') || 'direct';

@@ -287,6 +287,7 @@ async function savePeopleList() {
         return await apiCall(`/${currentRace}/people${query}`, 'PUT', participants);
     } finally {
         participantsSnapshot = '';   // nächste Abfrage auf jeden Fall neu zeichnen (auch nach Fehler)
+        participantsEtag = '';
     }
 }
 
@@ -319,6 +320,7 @@ async function fetchParticipants() {
     if (!currentRace) {
         participants = [];
         participantsSnapshot = '';
+        participantsEtag = '';
         participantsLoadedAt = null;
         renderTable();
         updateActiveDisplay();
@@ -326,8 +328,16 @@ async function fetchParticipants() {
     }
     try {
         const raceAtRequest = currentRace;
-        const fresh = await apiCall(`/${raceAtRequest}/people`, 'GET');
+        // ETag mitschicken: ohne Änderung antwortet der Server nur mit 304 (kein Inhalt)
+        const [etagRace, etag] = participantsEtag.split(/\|(.*)/s);
+        let newEtag = '';
+        const fresh = await apiCall(`/${raceAtRequest}/people`, 'GET', null, API_BASE, {
+            headers: (etag && etagRace === raceAtRequest && participantsSnapshot) ? { 'If-None-Match': etag } : {},
+            onResponse: res => { newEtag = res.headers.get('ETag') || ''; },
+        });
         if (raceAtRequest !== currentRace) return;   // Rennen wurde inzwischen gewechselt
+        if (fresh === API_NOT_MODIFIED) return;
+        participantsEtag = newEtag ? `${raceAtRequest}|${newEtag}` : '';
         const snapshot = raceAtRequest + '|' + JSON.stringify(fresh);
         if (snapshot === participantsSnapshot) return;   // nichts geändert → nicht neu zeichnen
         participantsSnapshot = snapshot;
