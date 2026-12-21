@@ -269,18 +269,25 @@ async function deleteUser(username) {
 const saveProfileBtn = document.getElementById('saveProfileBtn');
 if (saveProfileBtn) {
     saveProfileBtn.onclick = async () => {
+        const currentPassword = document.getElementById('selfCurrentPassword')?.value || '';
         const password = document.getElementById('selfNewPassword')?.value || '';
         const msg      = document.getElementById('profileMessage');
+        if (!currentPassword) { showToast('Bitte das aktuelle Passwort eingeben.', 'warning'); return; }
         if (!password || password.length < 8) { showToast('Das Passwort muss mindestens 8 Zeichen lang sein.', 'warning'); return; }
         try {
-            await apiCall('/profile', 'POST', { password }, AUTH_BASE);
+            await apiCall('/profile', 'POST', { current_password: currentPassword, password }, AUTH_BASE);
             if (msg) {
-                msg.textContent = 'Passwort erfolgreich gespeichert!';
+                msg.textContent = 'Passwort gespeichert. Andere Geräte wurden abgemeldet.';
                 msg.style.color = 'var(--accent-green)';
                 msg.style.display = 'block';
+                document.getElementById('selfCurrentPassword').value = '';
                 document.getElementById('selfNewPassword').value = '';
                 setTimeout(() => { msg.style.display = 'none'; }, 3000);
             }
-        } catch (e) { showToast('Fehler beim Speichern: ' + e.message, 'error'); }
+        } catch (e) {
+            if (e.status === 403)      showToast('Das aktuelle Passwort ist falsch.', 'error');
+            else if (e.status === 429) showToast('Zu viele Fehlversuche. Bitte 5 Minuten warten.', 'error');
+            else                       showToast('Fehler beim Speichern: ' + e.message, 'error');
+        }
     };
 }

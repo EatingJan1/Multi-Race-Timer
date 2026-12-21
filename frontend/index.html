@@ -366,10 +366,16 @@
                             <div class="card"
                                 style="max-width:400px; margin: 2rem 1.5rem; background: rgba(255,255,255,0.02); border-radius: 16px; padding: 2rem;">
                                 <div class="setting-item" style="margin-bottom: 1.5rem; display:block;">
+                                    <label style="display:block; margin-bottom: 0.5rem; color: var(--text-muted);">Aktuelles
+                                        Passwort</label>
+                                    <input type="password" id="selfCurrentPassword" class="form-input"
+                                        autocomplete="current-password" style="width:100%">
+                                </div>
+                                <div class="setting-item" style="margin-bottom: 1.5rem; display:block;">
                                     <label style="display:block; margin-bottom: 0.5rem; color: var(--text-muted);">Neues
                                         Passwort</label>
                                     <input type="password" id="selfNewPassword" class="form-input"
-                                        placeholder="Mind. 8 Zeichen" style="width:100%">
+                                        placeholder="Mind. 8 Zeichen" autocomplete="new-password" style="width:100%">
                                 </div>
                                 <div style="margin-top:1.5rem">
                                     <button id="saveProfileBtn" class="btn btn-primary" style="width:100%">Passwort

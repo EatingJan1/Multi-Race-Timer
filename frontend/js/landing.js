@@ -252,7 +252,7 @@ async function openRegistration(race, isPreview = false, isKiosk = false) {
 
     if (!race.settings || !race.settings.form_config) {
         try {
-            const res = await fetch(`${PUBLIC_BASE}/settings/${race.name}`);
+            const res = await fetch(`${PUBLIC_BASE}/settings/${race.name}`, { credentials: 'include' });
             currentRaceSettings = res.ok ? await res.json() : race.settings || {};
         } catch (e) { currentRaceSettings = race.settings || {}; }
     } else {
@@ -355,6 +355,17 @@ if (backToLandingBtn) backToLandingBtn.onclick = () => { isRegistrationPreview ?
 if (clearSignatureBtn) clearSignatureBtn.onclick = () => { if (signaturePad) signaturePad.clear(); };
 
 /* ── Kiosk ───────────────────────────────────────────────────── */
+async function createQrDataUrl(text, size) {
+    const QR = await loadLib('qrcode');
+    const box = document.createElement('div');
+    new QR(box, { text, width: size, height: size, correctLevel: QR.CorrectLevel.M });
+    const canvas = box.querySelector('canvas');
+    if (canvas) return canvas.toDataURL('image/png');
+    const img = box.querySelector('img');
+    if (img && img.src) return img.src;
+    throw new Error('QR-Code konnte nicht erzeugt werden');
+}
+
 async function createKioskLaunchUrl() {
     if (!currentRace) throw new Error('no-race');
     const hash = btoa(currentRace);
@@ -375,7 +386,8 @@ if (showKioskQrBtn) {
         if (!currentRace) { showToast('Bitte zuerst ein Rennen auswählen.', 'warning'); return; }
         try {
             const url = await createKioskLaunchUrl();
-            if (kioskQrImage) kioskQrImage.src = `https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=${encodeURIComponent(url)}`;
+            // QR-Code lokal im Browser erzeugen: der Link enthält den Kiosk-Key und darf an keinen fremden Dienst gehen
+            if (kioskQrImage) kioskQrImage.src = await createQrDataUrl(url, 320);
             if (kioskQrUrl)   kioskQrUrl.value  = url;
             if (kioskQrModal) { kioskQrModal.classList.add('active'); kioskQrModal.style.display = 'flex'; }
         } catch (err) { showToast('QR-Code konnte nicht erstellt werden.', 'error'); }
@@ -648,7 +660,7 @@ if (submitRegistrationBtn) {
             submitRegistrationBtn.textContent = 'Wird gesendet...';
 
             const res = await fetch(`${PUBLIC_BASE}/register/${currentRace}`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
                 body: JSON.stringify(regData),
             });
 

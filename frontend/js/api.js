@@ -27,7 +27,11 @@ async function apiCall(endpoint, method, body = null, base = API_BASE) {
             throw new Error('Unauthorized');
         }
 
-        if (!res.ok) throw new Error('API Error');
+        if (!res.ok) {
+            const apiErr = new Error('API Error');
+            apiErr.status = res.status;
+            throw apiErr;
+        }
         if (res.status === 204) return null;
 
         return await res.json();

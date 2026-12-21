@@ -266,7 +266,7 @@ function makeLogoDraggable(el) {
 /* ── PDF-Template Vorschau (Legacy) ──────────────────────────── */
 async function loadPdfTemplate(raceName) {
     try {
-        const res = await fetch(`${PUBLIC_BASE}/template/${raceName}`);
+        const res = await fetch(`${PUBLIC_BASE}/template/${raceName}`, { credentials: 'include' });
         if (!res.ok) throw new Error(`PDF nicht gefunden (${res.status})`);
 
         const arrayBuffer = await (await res.blob()).arrayBuffer();

@@ -366,3 +366,81 @@ def test_lockout_is_per_client_ip_behind_proxy(env, admin, monkeypatch):
 def test_docker_compose_trusts_nginx_proxy():
     compose = open(os.path.join(BACKEND_DIR, '..', 'docker-compose.yml'), encoding='utf-8').read()
     assert 'TRUST_PROXY_HEADERS=${TRUST_PROXY_HEADERS:-true}' in compose
+
+
+def test_password_change_requires_current_password_and_ends_other_sessions(env, admin):
+    _add_users(pwuser=('pwuserpass1', {'can_see_all': True}, {}))
+    first = env['login']('pwuser', 'pwuserpass1')
+    second = env['login']('pwuser', 'pwuserpass1')
+
+    assert first.post('/auth/profile', json={'password': 'neuesPass123'}).status_code == 403
+    assert first.post('/auth/profile', json={'current_password': 'falsch', 'password': 'neuesPass123'}).status_code == 403
+    r = first.post('/auth/profile', json={'current_password': 'pwuserpass1', 'password': 'neuesPass123'})
+    assert r.status_code == 200, r.text
+
+    assert first.get('/auth/status').json()['logged_in'] is True      # diese Sitzung bleibt
+    assert second.get('/auth/status').json()['logged_in'] is False    # andere Sitzung ist raus
+    assert second.get('/race/list').status_code == 401
+    env['login']('pwuser', 'neuesPass123')
+
+
+def test_admin_password_reset_ends_users_sessions(env, admin):
+    _add_users(resetme=('resetmepass1', {'can_see_all': True}, {}))
+    victim = env['login']('resetme', 'resetmepass1')
+    r = admin.post('/auth/users', json={'username': 'resetme', 'password': 'gesetztVomAdmin1',
+                                        'permissions': {'can_see_all': True}, 'race_access': {}})
+    assert r.status_code == 200, r.text
+    assert victim.get('/auth/status').json()['logged_in'] is False
+
+
+def test_profile_password_check_is_rate_limited(env, admin):
+    _add_users(bruteme=('brutemepass1', {}, {}))
+    c = env['login']('bruteme', 'brutemepass1')
+    for _ in range(5):
+        c.post('/auth/profile', json={'current_password': 'falsch', 'password': 'neuesPass123'})
+    r = c.post('/auth/profile', json={'current_password': 'brutemepass1', 'password': 'neuesPass123'})
+    assert r.status_code == 429
+
+
+def test_private_races_and_names_not_public(env, admin):
+    people = [{'id': '1', 'name': 'Geheim Gerda', 'start_number': 1}]
+    for name, dt in (('Prep', 'preparation'), ('Offen', 'open'), ('Stopp', 'registration_stop'), ('Fertig', 'finished')):
+        r = admin.put(f'/race/{name}/full', json={'people': people, 'settings': {'displaytype': dt}})
+        assert r.status_code == 201, r.text
+    admin.post('/race/Prep/template', files={'file': ('t.pdf', io.BytesIO(PDF), 'application/pdf')})
+
+    anon = env['TestClient'](env['app'])
+    names = [x['name'] for x in anon.get('/public/races').json()]
+    assert 'Prep' not in names and 'Offen' in names
+    assert anon.get('/public/race/Prep').status_code == 404
+    assert anon.get('/public/settings/Prep').status_code == 404
+    assert anon.get('/public/template/Prep').status_code == 404
+    r = anon.post('/public/register/Prep', json={'name': 'X', 'signed_pdf': ''})
+    assert r.status_code == 403
+
+    # Namen nur, wenn das Rennen beendet ist
+    assert anon.get('/public/race/Offen').json()['people'] == []
+    assert anon.get('/public/race/Stopp').json()['people'] == []
+    assert [p['name'] for p in anon.get('/public/race/Fertig').json()['people']] == ['Geheim Gerda']
+
+    # Eingeloggt (Vorschau) weiterhin alles sichtbar
+    assert admin.get('/public/settings/Prep').status_code == 200
+    assert admin.get('/public/template/Prep').status_code == 200
+    assert [p['name'] for p in admin.get('/public/race/Prep').json()['people']] == ['Geheim Gerda']
+
+
+def test_kiosk_boot_does_not_leak_names(env, admin):
+    admin.put('/race/Kiosk2/full', json={'people': [{'id': '1', 'name': 'Kim', 'start_number': 1}],
+                                         'settings': {'displaytype': 'kiosk'}})
+    key = admin.get('/race/Kiosk2/genkey').json()['key']
+    r = env['TestClient'](env['app']).post('/public/kiosk/register/Kiosk2', json={'SECKEY': key})
+    assert r.status_code == 200
+    assert r.json()['Race']['people'] == []
+    assert 'key' not in r.json()['Race']['settings']
+
+
+def test_frontend_does_not_send_kiosk_link_to_qr_service():
+    for root, _, files in os.walk(os.path.join(BACKEND_DIR, '..', 'frontend')):
+        for f in files:
+            if f.endswith(('.js', '.html')) and f != 'bib.js':
+                assert 'qrserver.com' not in open(os.path.join(root, f), encoding='utf-8').read(), f

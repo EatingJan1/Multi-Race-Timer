@@ -23,6 +23,10 @@ const LIBS = {
         src: 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js',
         global: 'PDFLib',
     },
+    qrcode: {
+        src: 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
+        global: 'QRCode',
+    },
     signaturepad: {
         src: 'https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js',
         global: 'SignaturePad',

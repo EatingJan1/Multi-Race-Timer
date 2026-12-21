@@ -6,6 +6,7 @@ HINWEIS: Diese Datei wurde aus dem Verhalten der alten Flask-Decorators
 originale security.py nicht vorlag. Bitte die Rechte-Logik in
 `permission_required` mit deiner Version abgleichen.
 """
+import hashlib
 import secrets
 import threading
 import time
@@ -128,6 +129,20 @@ class CurrentUser:
         return bool(self.permissions.get('is_admin'))
 
 
+def password_fingerprint(user_data: dict) -> str:
+    """Kurzer Fingerabdruck des Passwort-Hashes. Ändert sich das Passwort, werden alle
+    Sitzungen ungültig, die mit dem alten Passwort entstanden sind."""
+    stored = (user_data or {}).get('password') or ''
+    return hashlib.sha256(stored.encode('utf-8')).hexdigest()[:32]
+
+
+def start_session(request: Request, username: str, user_data: dict) -> None:
+    request.session.clear()
+    request.session['logged_in'] = True
+    request.session['user'] = username
+    request.session['pwv'] = password_fingerprint(user_data)
+
+
 def optional_user(request: Request):
     """Frischer Lookup des eingeloggten Benutzers (None, wenn nicht eingeloggt)."""
     if not request.session.get('logged_in'):
@@ -136,8 +151,8 @@ def optional_user(request: Request):
     if not username:
         return None
     user_data = load_users().get(username)
-    if not user_data:
-        # Benutzer wurde gelöscht -> Session ungültig machen
+    if not user_data or not constant_time_equals(request.session.get('pwv') or '', password_fingerprint(user_data)):
+        # Benutzer gelöscht oder Passwort geändert -> Session ungültig machen
         request.session.clear()
         return None
     return CurrentUser(username=username, data=user_data)

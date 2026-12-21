@@ -63,6 +63,11 @@ def public_info(request: Request):
 # Race List / Detail / Settings
 # ---------------------------------------------------------------------------
 
+# Für Besucher ohne Login nicht sichtbar ("Ausgeblendet" und "Privat/Vorbereitung")
+PRIVATE_DISPLAYTYPES = {'hidden', 'preparation'}
+# Nur hier sind Teilnehmernamen öffentlich
+PEOPLE_PUBLIC_DISPLAYTYPES = {'finished', 'public'}
+
 @router.get('/races')
 def public_race_list():
     """List public races for landing page from SQLite (lite view)"""
@@ -80,7 +85,7 @@ def public_race_list():
                 settings = {}
 
             display_type = settings.get('displaytype', 'hidden')
-            if display_type not in ['hidden', 'kiosk']:
+            if display_type not in PRIVATE_DISPLAYTYPES and display_type != 'kiosk':
                 lite_settings = {k: v for k, v in settings.items() if k not in ['form_config', 'key']}
                 public_races.append({'name': row["name"], 'settings': lite_settings})
     finally:
@@ -92,7 +97,7 @@ def public_race_list():
 def _authorize_public_view(settings: dict, user, key, x_kiosk_key) -> None:
     display_type = settings.get('displaytype', 'hidden')
 
-    if display_type == 'hidden' and not user:
+    if display_type in PRIVATE_DISPLAYTYPES and not user:
         abort(404, "Race not found or not publicly accessible")
 
     if display_type == 'kiosk':
@@ -112,7 +117,8 @@ def public_race_detail(
     _authorize_public_view(settings, user, key, x_kiosk_key)
 
     settings_copy = {k: v for k, v in settings.items() if k != 'key'}
-    return {'people': data.get('people', []), 'settings': settings_copy}
+    show_people = user is not None or settings.get('displaytype', 'hidden') in PEOPLE_PUBLIC_DISPLAYTYPES
+    return {'people': data.get('people', []) if show_people else [], 'settings': settings_copy}
 
 
 @router.get('/settings/{race_name}')
@@ -135,7 +141,12 @@ def public_race_settings(
 # ---------------------------------------------------------------------------
 
 @router.post('/register/{race_name}', status_code=201)
-def public_register(race_name: str, request: Request, registration_data: dict[str, Any] = Body(...)):
+def public_register(
+    race_name: str,
+    request: Request,
+    registration_data: dict[str, Any] = Body(...),
+    user: CurrentUser | None = Depends(optional_user),
+):
     """Register for a race with rate limiting, PDF verification, and SQLite persistence"""
     ip = get_client_ip(request)
     if not rate_limiter.is_allowed(f"reg_ip:{ip}", max_requests=10, window_seconds=60):
@@ -148,6 +159,9 @@ def public_register(race_name: str, request: Request, registration_data: dict[st
 
     display_type = settings.get('displaytype', 'hidden')
     if display_type in ['registration_stop', 'finished', 'hidden']:
+        abort(403, "Registration is closed or not allowed")
+    if display_type == 'preparation' and not user:
+        # Privat/Vorbereitung: nur eingeloggte Helfer können testweise anmelden
         abort(403, "Registration is closed or not allowed")
 
     if display_type == 'kiosk':
@@ -237,9 +251,10 @@ def public_kiosk_register(race_name: str, data: dict[str, Any] = Body(...)):
     if not stored_key or not constant_time_equals(stored_key, sec_key):
         abort(403, "No access to this race")
 
+    # Das Kiosk-Tablet braucht nur die Einstellungen, keine Teilnehmernamen
     return {
         "Race": {
-            'people': race_data.get('people', []),
+            'people': [],
             'settings': {k: v for k, v in settings.items() if k != 'key'},
         }
     }
@@ -259,9 +274,12 @@ def public_results(race_name: str):
 
 
 @router.get('/template/{race_name}')
-def public_template(race_name: str):
+def public_template(race_name: str, user: CurrentUser | None = Depends(optional_user)):
     """Serve the configured PDF template for a race from SQLite or filesystem"""
     safe_name = sanitize_race_name(race_name)
+    display_type = load_data(safe_name).get('settings', {}).get('displaytype', 'hidden')
+    if display_type in PRIVATE_DISPLAYTYPES and not user:
+        abort(404, 'PDF template not found')
     init_race_store()
     conn = get_race_db_connection()
     try:

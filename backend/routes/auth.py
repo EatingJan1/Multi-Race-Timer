@@ -26,6 +26,7 @@ from security import (
     optional_user,
     permission_required,
     rate_limiter,
+    start_session,
 )
 
 router = APIRouter(prefix='/auth', tags=['auth'])
@@ -86,9 +87,7 @@ def login(payload: LoginIn, request: Request):
 
     if username in users and verify_password(users[username].get("password"), password):
         rate_limiter.reset_failures(lockout_key)
-        request.session.clear()
-        request.session['logged_in'] = True
-        request.session['user'] = username
+        start_session(request, username, users[username])
 
         logger.info(f"Login successful for user: {username}")
         return {
@@ -140,14 +139,20 @@ def change_password(payload: ProfileIn, request: Request, user: CurrentUser = De
         abort(404, "User not found")
 
     stored_password = users[user.username].get("password")
-    # TODO(security): Das aktuelle Passwort ist optional (Verhalten aus der Flask-Version
-    # übernommen). Empfehlung: immer verlangen.
-    if current_password:
-        if not verify_password(stored_password, current_password):
-            abort(403, "Current password is incorrect")
+    # Aktuelles Passwort immer verlangen: eine gestohlene Sitzung allein reicht nicht,
+    # um das Konto dauerhaft zu übernehmen.
+    lockout_key = f"profile:{user.username}"
+    if rate_limiter.is_locked_out(lockout_key, max_failures=5, window_seconds=300):
+        abort(429, 'Too many failed attempts. Try again in 5 minutes.')
+    if not current_password or not verify_password(stored_password, current_password):
+        rate_limiter.record_failure(lockout_key)
+        abort(403, "Current password is incorrect")
+    rate_limiter.reset_failures(lockout_key)
 
     users[user.username]["password"] = hash_password(new_password)
     save_users(users)
+    # Alle anderen Sitzungen dieses Benutzers sind damit ungültig, diese bleibt angemeldet.
+    start_session(request, user.username, users[user.username])
     logger.info(f"Password changed for user: {user.username}")
     return {'status': 'success', 'message': 'Password updated successfully'}
 
