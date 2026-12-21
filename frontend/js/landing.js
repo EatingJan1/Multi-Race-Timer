@@ -369,7 +369,7 @@ async function createQrDataUrl(text, size) {
 async function createKioskLaunchUrl() {
     if (!currentRace) throw new Error('no-race');
     const hash = btoa(currentRace);
-    const res  = await apiCall(`/${currentRace}/genkey`, 'GET');
+    const res  = await apiCall(`/${currentRace}/genkey`, 'POST');
     return `${window.location.origin}${window.location.pathname}?k=${hash}&y=${res.key}`;
 }
 

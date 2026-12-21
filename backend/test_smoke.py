@@ -144,8 +144,8 @@ def test_export_csv(admin):
 
 
 def test_genkey_201_then_200(admin):
-    first = admin.get('/race/R1/genkey')
-    second = admin.get('/race/R1/genkey')
+    first = admin.post('/race/R1/genkey')
+    second = admin.post('/race/R1/genkey')
     assert first.status_code == 201 and second.status_code == 200
     assert first.json()['key'] == second.json()['key']
 
@@ -223,7 +223,7 @@ def test_public_register_pdf_checks(env, admin):
 
 
 def test_kiosk_key_handling(env, admin):
-    key = admin.get('/race/R1/genkey').json()['key']
+    key = admin.post('/race/R1/genkey').json()['key']
     admin.post('/race/Kiosk/settings', json={'displaytype': 'kiosk', 'key': key})
     anon = env['TestClient'](env['app'])
     assert anon.get('/public/race/Kiosk').status_code == 403
@@ -432,7 +432,7 @@ def test_private_races_and_names_not_public(env, admin):
 def test_kiosk_boot_does_not_leak_names(env, admin):
     admin.put('/race/Kiosk2/full', json={'people': [{'id': '1', 'name': 'Kim', 'start_number': 1}],
                                          'settings': {'displaytype': 'kiosk'}})
-    key = admin.get('/race/Kiosk2/genkey').json()['key']
+    key = admin.post('/race/Kiosk2/genkey').json()['key']
     r = env['TestClient'](env['app']).post('/public/kiosk/register/Kiosk2', json={'SECKEY': key})
     assert r.status_code == 200
     assert r.json()['Race']['people'] == []
@@ -444,3 +444,40 @@ def test_frontend_does_not_send_kiosk_link_to_qr_service():
         for f in files:
             if f.endswith(('.js', '.html')) and f != 'bib.js':
                 assert 'qrserver.com' not in open(os.path.join(root, f), encoding='utf-8').read(), f
+
+
+def test_genkey_only_via_post(admin):
+    assert admin.get('/race/R1/genkey').status_code == 405
+
+
+FRONTEND_DIR = os.path.join(BACKEND_DIR, '..', 'frontend')
+
+
+def test_nginx_security_headers_reach_every_location():
+    import re
+    conf = open(os.path.join(FRONTEND_DIR, 'nginx.conf'), encoding='utf-8').read()
+    # add_header in einem location-Block würde die Sicherheits-Header des Servers dort abschalten
+    for block in re.findall(r'location[^{]*\{([^}]*)\}', conf):
+        assert 'add_header' not in block, block
+    assert 'Strict-Transport-Security' in conf
+    script_src = re.search(r"script-src ([^;]*);", conf).group(1)
+    assert "'unsafe-eval'" not in script_src and "'unsafe-inline'" not in script_src
+    for host in re.findall(r"https://[\w.-]+", open(os.path.join(FRONTEND_DIR, 'js', 'loader.js'), encoding='utf-8').read()):
+        assert host in script_src, host
+
+
+def test_cdn_scripts_have_integrity_hashes():
+    import re
+    loader = open(os.path.join(FRONTEND_DIR, 'js', 'loader.js'), encoding='utf-8').read()
+    libs = re.search(r'const LIBS = \{(.*?)\n\};', loader, re.S).group(1)
+    assert libs.count("src:") == libs.count("integrity: 'sha384-") > 0
+    assert 'xlsx@0.18' not in loader
+    for page in ('index.html', 'impressum.html', 'datenschutz.html'):
+        html = open(os.path.join(FRONTEND_DIR, page), encoding='utf-8').read()
+        for tag in re.findall(r'<script[^>]*src="https://[^>]*>', html):
+            assert 'integrity="sha384-' in tag and 'crossorigin="anonymous"' in tag, (page, tag)
+
+
+def test_docker_compose_disables_swagger():
+    compose = open(os.path.join(BACKEND_DIR, '..', 'docker-compose.yml'), encoding='utf-8').read()
+    assert 'DISABLE_SWAGGER_DOC=${DISABLE_SWAGGER_DOC:-true}' in compose

@@ -271,7 +271,7 @@ async function loadPdfTemplate(raceName) {
 
         const arrayBuffer = await (await res.blob()).arrayBuffer();
         const pdfjsLib = await loadLib('pdfjs');
-        const pdf  = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        const pdf  = await pdfjsLib.getDocument({ data: arrayBuffer, isEvalSupported: false }).promise;
         const page = await pdf.getPage(1);
 
         const scale    = 1.5;

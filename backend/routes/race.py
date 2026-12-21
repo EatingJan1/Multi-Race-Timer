@@ -323,7 +323,7 @@ def export_race(race_name: str, user: CurrentUser = Depends(permission_required(
     )
 
 
-@router.get('/{race_name}/genkey')
+@router.post('/{race_name}/genkey')
 def generate_kiosk_key(
     race_name: str,
     response: Response,

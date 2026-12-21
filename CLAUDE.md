@@ -52,7 +52,8 @@ Session-Cookie (Starlette `SessionMiddleware`, signiert mit `SECRET_KEY`), angel
   - **Externe Bibliotheken** (`LIBS`: xlsx, pdfjs, pdflib, signaturepad, qrcode) über `await loadLib('<name>')` direkt vor der Nutzung. Kein `<script>` für sie in `index.html` eintragen.
   - Nachgeladene Skripte laufen nach `DOMContentLoaded` – dort keine `DOMContentLoaded`-Listener verwenden (betrifft z. B. das noch nicht eingebundene `js/bib.js`).
 - `js/config.js` wählt die API-Basis: auf Port 8000/5002 direkt `:5002`, sonst `/api` (nginx-Proxy).
-- Externe Bibliotheken kommen per CDN (iconify fest, der Rest über `loader.js`). Neue CDN-Hosts müssen in die CSP in `frontend/nginx.conf`.
+- Externe Bibliotheken kommen per CDN (iconify fest, der Rest über `loader.js`), jede mit festem SRI-Hash (`integrity`); bei einem Versionswechsel den Hash neu berechnen (Befehl steht in `loader.js`), sonst lädt der Browser die Datei nicht. Neue CDN-Hosts (auch für `fetch`) müssen in die CSP in `frontend/nginx.conf`; die CSP erlaubt kein `unsafe-inline`/`unsafe-eval` für Skripte, also keine Inline-Handler (`onclick="…"`) oder `<script>`-Blöcke im HTML.
+- In `nginx.conf` kein `add_header` in `location`-Blöcken: nginx vererbt sonst die Sicherheits-Header (CSP, HSTS, …) dorthin nicht. Caching per `expires`.
 - CSS liegt in `css/*.css` und wird per einzelnen `<link>`-Tags eingebunden (parallel): `index.html` alle, `impressum.html`/`datenschutz.html` nur variables/base/layout/components/modals. `style.css` (@import-Sammeldatei) wird von den eigenen Seiten nicht mehr benutzt. Farben in `css/variables.css`.
 - `frontend/Dockerfile` kopiert Dateien per Glob-Muster (`*.html`, `*.js`, `*.png`, …) – neue Dateitypen im Frontend-Root dort ergänzen.
 
