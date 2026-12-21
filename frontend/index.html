@@ -17,18 +17,23 @@
     <meta name="apple-mobile-web-app-title" content="RaceTimer">
     <link rel="apple-touch-icon" href="icons/icon-512.png">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
-    <link rel="stylesheet" href="style.css">
+    <!-- Einzelne <link>-Tags statt style.css mit @import: der Browser lädt alle parallel -->
+    <link rel="stylesheet" href="css/variables.css">
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/layout.css">
+    <link rel="stylesheet" href="css/components.css">
+    <link rel="stylesheet" href="css/table.css">
+    <link rel="stylesheet" href="css/modals.css">
+    <link rel="stylesheet" href="css/landing.css">
+    <link rel="stylesheet" href="css/designer.css">
+    <link rel="stylesheet" href="css/print.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
         href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,100;0,300;0,400;0,700;0,900;1,100;1,300;1,400;1,700;1,900&family=Outfit:wght@100..900&family=Schibsted+Grotesk:ital,wght@0,400..900;1,400..900&display=swap"
         rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <!-- Pin libraries for PDF & Signature -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js"></script>
-    <script src="https://code.iconify.design/iconify-icon/1.0.8/iconify-icon.min.js"></script>
+    <!-- xlsx, pdf.js, pdf-lib und signature_pad lädt js/loader.js erst bei Bedarf -->
+    <script defer src="https://code.iconify.design/iconify-icon/1.0.8/iconify-icon.min.js"></script>
 </head>
 
 <body>
@@ -1173,13 +1178,10 @@
     <script src="js/state.js"></script>
     <script src="js/utils.js"></script>
     <script src="js/api.js"></script>
+    <script src="js/loader.js"></script>
     <script src="js/auth.js"></script>
     <script src="js/landing.js"></script>
-    <script src="js/table.js"></script>
-    <script src="js/timer.js"></script>
-    <script src="js/designer.js"></script>
-    <script src="js/export.js"></script>
-    <script src="js/users.js"></script>
+    <!-- Admin-Module (table, timer, designer, export, users) lädt js/loader.js nach dem Login -->
     <script src="app.js"></script>
     <script src="footer-info.js"></script>
 </body>

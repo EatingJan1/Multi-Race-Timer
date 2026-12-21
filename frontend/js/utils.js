@@ -1,6 +1,6 @@
 /**
  * js/utils.js – Utilities: escapeHtml, showToast, renderTagBadges,
- *               formatTime, hasPermission, version comparison
+ *               formatTime, hasPermission, hideAllViews, version comparison
  */
 
 /* ── HTML-Escaping ───────────────────────────────────────────── */
@@ -79,6 +79,21 @@ function hasPermission(perm) {
     }
 
     return !!userPermissions.permissions && !!userPermissions.permissions[perm];
+}
+
+/* ── Views ───────────────────────────────────────────────────── */
+function hideAllViews() {
+    const landingPage      = document.getElementById('landingPage');
+    const registrationPage = document.getElementById('registrationPage');
+    const adminApp         = document.getElementById('adminApp');
+    const publicResultsPage = document.getElementById('publicResultsPage');
+    const overlay          = document.getElementById('noPermissionOverlay');
+
+    if (landingPage)       landingPage.style.display       = 'none';
+    if (registrationPage)  registrationPage.style.display  = 'none';
+    if (adminApp)          adminApp.style.display          = 'none';
+    if (publicResultsPage) publicResultsPage.style.display = 'none';
+    if (overlay)           overlay.style.display           = 'none';
 }
 
 /* ── Version comparison ──────────────────────────────────────── */

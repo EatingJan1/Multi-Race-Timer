@@ -1,5 +1,10 @@
 /**
  * style.css - Aggregator für modulare Stylesheets
+ *
+ * Wird von den eigenen Seiten nicht mehr eingebunden: index.html, impressum.html und
+ * datenschutz.html laden die Dateien aus css/ direkt per <link> (parallel statt
+ * nacheinander über @import). Bleibt für eigene Erweiterungen und den Docker-Build
+ * (COPY *.css) erhalten. Neue Stylesheets dort UND in index.html eintragen.
  */
 @import url('css/variables.css');
 @import url('css/base.css');

@@ -56,7 +56,7 @@ if (loginForm) {
                 loginModal.style.display = 'none';
                 if (loginError) loginError.style.display = 'none';
                 loginPass.value = '';
-                await showAdminApp();
+                await enterAdminApp();
             } else {
                 loginError.textContent = 'Benutzername oder Passwort ist nicht korrekt.';
                 loginError.style.display = 'block';
@@ -87,7 +87,17 @@ if (logoutBtn) {
 if (adminLoginBtn) adminLoginBtn.onclick = () => {
     loginModal.style.display = 'flex';
     if (loginUser) loginUser.focus();
+    // Admin-Module schon laden, während der Benutzer tippt
+    loadAdminModules().catch(() => {});
 };
+
+/* ── Login-Fenster per Klick daneben schließen (nur vor dem ersten View-Wechsel) ── */
+if (loginModal) {
+    loginModal.addEventListener('click', (e) => {
+        const adminApp = document.getElementById('adminApp');
+        if (e.target === loginModal && !adminApp?.style.display) loginModal.style.display = 'none';
+    });
+}
 if (cancelLoginBtn) cancelLoginBtn.onclick = () => {
     loginModal.style.display = 'none';
     if (loginError) loginError.style.display = 'none';

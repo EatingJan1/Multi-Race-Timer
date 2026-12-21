@@ -270,6 +270,7 @@ async function loadPdfTemplate(raceName) {
         if (!res.ok) throw new Error(`PDF nicht gefunden (${res.status})`);
 
         const arrayBuffer = await (await res.blob()).arrayBuffer();
+        const pdfjsLib = await loadLib('pdfjs');
         const pdf  = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
         const page = await pdf.getPage(1);
 

@@ -1,15 +1,11 @@
 /**
  * app.js – Haupteinstiegspunkt für Race Timer High-Performance
- * Alle Module werden sequenziell in index.html geladen:
- *   js/config.js -> js/state.js -> js/utils.js -> js/api.js -> js/auth.js ->
- *   js/landing.js -> js/table.js -> js/timer.js -> js/designer.js ->
- *   js/export.js -> js/users.js -> app.js
+ * index.html lädt nur die öffentlichen Module:
+ *   js/config.js -> js/state.js -> js/utils.js -> js/api.js -> js/loader.js ->
+ *   js/auth.js -> js/landing.js -> app.js
+ * Die Admin-Module (table, timer, designer, export, users) und die externen
+ * Bibliotheken lädt js/loader.js erst bei Bedarf (enterAdminApp / loadLib).
  */
-
-// PDF.js Worker initialisieren
-if (window.pdfjsLib) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-}
 
 // Drucken im Browser abfangen und an MRT-Druckmenü übergeben
 document.addEventListener('keydown', (e) => {
@@ -35,12 +31,7 @@ if (activeSectionEl) {
 }
 
 
-
-// Window Globals für HTML Event-Handler (onclick="...")
-window.downloadSignedPdf = typeof downloadSignedPdf !== 'undefined' ? downloadSignedPdf : null;
-window.openEditModal     = typeof openEditModal !== 'undefined' ? openEditModal : null;
-window.deleteParticipant = typeof deleteParticipant !== 'undefined' ? deleteParticipant : null;
-window.showLandingPage   = typeof showLandingPage !== 'undefined' ? showLandingPage : null;
+// Globale Handler für onclick="..." setzen die Module selbst (window.openEditModal usw.).
 
 /**
  * Haupt-Initialisierung
@@ -72,7 +63,6 @@ async function init() {
                 const settings = race?.Race?.settings || {};
                 const race_temp = { settings, name: raceName };
                 await openRegistration(race_temp, false, true);
-                if (typeof startPolling === 'function') startPolling();
                 return;
             }
         } catch (e) {
@@ -80,16 +70,12 @@ async function init() {
         }
     }
 
-    if (typeof updateSettingsUI === 'function') updateSettingsUI();
-
     const isLoggedIn = await checkAuthStatus();
     if (isLoggedIn) {
-        await showAdminApp();
+        await enterAdminApp();   // lädt Admin-Module, rendert Spalten-Konfiguration, startet Polling
     } else {
         await showLandingPage();
     }
-
-    if (typeof renderColumnConfig === 'function') renderColumnConfig();
 
     const publicTagFilterEl = document.getElementById('publicTagFilter');
     if (publicTagFilterEl) {
@@ -98,8 +84,6 @@ async function init() {
     document.getElementsByName('rankingMethod').forEach(r => {
         r.onchange = renderPublicResults;
     });
-
-    if (typeof startPolling === 'function') startPolling();
 }
 
 // App starten

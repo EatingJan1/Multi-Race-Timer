@@ -285,9 +285,17 @@ async function openRegistration(race, isPreview = false, isKiosk = false) {
         }
     }
 
+    // PDF-Bibliothek schon im Hintergrund holen, damit das Absenden nicht wartet
+    loadLib('pdflib').catch(() => {});
+
     const canvas = document.getElementById('signaturePad');
+    let SignaturePadLib = null;
     if (canvas) {
-        signaturePad = new SignaturePad(canvas, { backgroundColor: 'rgba(255,255,255,0)', penColor: 'rgb(0,0,0)' });
+        try { SignaturePadLib = await loadLib('signaturepad'); }
+        catch (err) { showToast('Unterschriften-Feld konnte nicht geladen werden.', 'error'); }
+    }
+    if (canvas && SignaturePadLib) {
+        signaturePad = new SignaturePadLib(canvas, { backgroundColor: 'rgba(255,255,255,0)', penColor: 'rgb(0,0,0)' });
         const resize = () => {
             const ratio = Math.max(window.devicePixelRatio || 1, 1);
             canvas.width  = canvas.offsetWidth  * ratio;
@@ -343,7 +351,7 @@ function renderDynamicForm(config) {
     }
 }
 
-if (backToLandingBtn) backToLandingBtn.onclick = () => { isRegistrationPreview ? showAdminApp() : showLandingPage(); };
+if (backToLandingBtn) backToLandingBtn.onclick = () => { isRegistrationPreview ? enterAdminApp() : showLandingPage(); };
 if (clearSignatureBtn) clearSignatureBtn.onclick = () => { if (signaturePad) signaturePad.clear(); };
 
 /* ── Kiosk ───────────────────────────────────────────────────── */
@@ -413,6 +421,7 @@ async function generateRegistrationPdf() {
     }
 
     try {
+        const PDFLib = await loadLib('pdflib');
         const pdfDoc = await PDFLib.PDFDocument.create();
         const page   = pdfDoc.addPage([595.28, 841.89]);
         const { width, height } = page.getSize();

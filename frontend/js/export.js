@@ -143,7 +143,7 @@ if (btnPrepareCSV) {
 /* ── Excel ───────────────────────────────────────────────────── */
 const btnExportExcel = document.getElementById('btnExportExcel');
 if (btnExportExcel) {
-    btnExportExcel.onclick = () => {
+    btnExportExcel.onclick = async () => {
         const filter = document.getElementById('exportTagFilter')?.value || '';
         const sortBy = document.getElementById('exportSortBy')?.value || 'rank';
         const cols   = getSelectedCols();
@@ -164,6 +164,9 @@ if (btnExportExcel) {
             });
             return row;
         });
+        let XLSX;
+        try { XLSX = await loadLib('xlsx'); }
+        catch (err) { showToast('Excel-Bibliothek konnte nicht geladen werden.', 'error'); return; }
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'Ergebnisse');
         XLSX.writeFile(wb, `${currentRace || 'Export'}_Ergebnisse.xlsx`);
@@ -304,6 +307,7 @@ if (csvFileInput) {
                     peopleToImport = fullData.people || [];
                 }
             } else if (fileName.endsWith('.xlsx') || fileName.endsWith('.xls')) {
+                await loadLib('xlsx');
                 const data = await file.arrayBuffer();
                 peopleToImport = parsePeopleFromFile(fileName, data);
             } else {

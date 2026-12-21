@@ -614,20 +614,6 @@ if (editSwitch) editSwitch.onchange = () => {
 if (raceStatusSelect) raceStatusSelect.onchange = saveRaceSettings;
 
 /* ── Views ───────────────────────────────────────────────────── */
-function hideAllViews() {
-    const landingPage      = document.getElementById('landingPage');
-    const registrationPage = document.getElementById('registrationPage');
-    const adminApp         = document.getElementById('adminApp');
-    const publicResultsPage = document.getElementById('publicResultsPage');
-    const overlay          = document.getElementById('noPermissionOverlay');
-
-    if (landingPage)       landingPage.style.display       = 'none';
-    if (registrationPage)  registrationPage.style.display  = 'none';
-    if (adminApp)          adminApp.style.display          = 'none';
-    if (publicResultsPage) publicResultsPage.style.display = 'none';
-    if (overlay)           overlay.style.display           = 'none';
-}
-
 async function showAdminApp() {
     hideAllViews();
     const adminApp = document.getElementById('adminApp');
@@ -664,8 +650,6 @@ window.onclick = (e) => {
     const editParticipantModal = document.getElementById('editParticipantModal');
     const exportModal          = document.getElementById('exportModal');
     const kioskQrModal         = document.getElementById('kioskQrModal');
-    const loginModal           = document.getElementById('loginModal');
-    const adminApp             = document.getElementById('adminApp');
 
     if (e.target === settingsModal) settingsModal.classList.remove('active');
     if (e.target === editParticipantModal && editParticipantModal) editParticipantModal.classList.remove('active');
@@ -674,5 +658,4 @@ window.onclick = (e) => {
         kioskQrModal.classList.remove('active');
         kioskQrModal.style.display = 'none';
     }
-    if (e.target === loginModal && loginModal && !adminApp?.style.display) loginModal.style.display = 'none';
 };

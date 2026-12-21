@@ -1,0 +1,59 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Multi-Race-Timer: webbasierte Zeitnehmung für Sportveranstaltungen. Backend FastAPI + SQLite, Frontend reines HTML/JS (kein Build-Schritt). UI-Texte, Kommentare und Wiki sind auf Deutsch.
+
+## Befehle
+
+```bash
+./start.sh                      # Lokal: legt venv (uv, Python 3.14) an, Backend :5002 (uvicorn --reload), Frontend :8000 (http.server)
+docker compose up -d --build    # Produktion: nginx-Frontend auf :80, API unter /api/ → backend:5002
+```
+
+Tests (aus `backend/`, mit pytest + httpx im venv):
+
+```bash
+cd backend && ../venv/bin/python -m pytest -q                       # alle
+cd backend && ../venv/bin/python -m pytest -q test_smoke.py -k login  # einzelner Test
+```
+
+- `test_security.py`: Unit-Tests für DB-Layer, Hashing, Sanitizer.
+- `test_smoke.py`: End-to-End über `TestClient`, läuft in einem `tmp_path`-Arbeitsverzeichnis (eigene `var/`, `data/`) und setzt `SECRET_KEY` selbst.
+
+CI (`.github/workflows/ci.yml`) macht nur `py_compile`, `flake8 --select=E9,F63,F7,F82` und baut beide Docker-Images – Tests laufen dort nicht.
+
+## Architektur
+
+### Backend (`backend/`)
+
+- `app.py` baut die FastAPI-App, hängt drei Router ein (`routes/race.py` → `/race/*`, `routes/auth.py` → `/auth/*`, `routes/public.py` → `/public/*`) und die Middleware-Kette SecurityHeaders → CORS → BodySizeLimit → Session. Swagger-UI liegt auf `/` (abschaltbar mit `DISABLE_SWAGGER_DOC`).
+- Fehler werden immer als `{"message": ...}` zurückgegeben (Altlast aus Flask-RESTX, das Frontend liest `.message`). Fehler mit `config.abort(status, msg)` werfen, nicht mit eigenen Responses.
+- `config.py` liest alle Env-Variablen **beim Import** (z. B. `SECRET_KEY`; in Produktion/Docker bricht der Start ohne ihn ab) und legt `data/`, `var/` relativ zum **CWD** an. Deshalb läuft uvicorn mit `--app-dir backend` aus dem Repo-Root, und die Tests wechseln vor dem Import ins Temp-Verzeichnis.
+- Persistenz: `db/users.py` → `var/users.db`, `db/races.py` → `var/races.db` (Tabellen `races` mit JSON-`settings`, `participants`, `pdf_templates`). Beim ersten Zugriff werden alte `var/users.json` bzw. `data/*.json` automatisch nach SQLite migriert. Signierte Anmelde-PDFs liegen als Dateien in `data/signed/<Rennen>/`.
+- Bewusst **ein** uvicorn-Worker: der Rate-Limiter (`security.rate_limiter`) liegt im Prozessspeicher.
+- Self-Update (`/auth/update/*`, `config.perform_self_update`) checkt das neueste GitHub-Release per `git checkout` aus; nur ohne Docker aktiv (`DISABLE_SELF_UPDATE`/`.dockerenv`). `update_frontend_check.py` prüft vorher das Frontend-Verzeichnis.
+
+### Rechte-Modell
+
+Session-Cookie (Starlette `SessionMiddleware`, signiert mit `SECRET_KEY`). Pro Benutzer `permissions` (global) und `race_access` (pro Rennen); erlaubte Schlüssel stehen in `config.ALLOWED_PERMISSION_KEYS` und müssen mit `GLOBAL_PERM_KEYS` in `frontend/js/config.js` übereinstimmen. `security.permission_required(perm)` liest `race_name` aus dem Pfad: Admins dürfen alles; mit `can_see_all` gilt die globale Berechtigung, außer `race_access[race]` überschreibt sie; ohne `can_see_all` braucht es einen Eintrag in `race_access`. Manager (`can_manage_users`) können keine Admins bearbeiten und keine Rechte vergeben, die sie selbst nicht haben (`sanitize.sanitize_permissions_dict`).
+
+### Renn-Status (`settings.displaytype`)
+
+`preparation`, `open`, `kiosk`, `registration_stop`, `hidden`, `finished` (`public` ist ebenfalls erlaubt; Unbekanntes wird zu `hidden`). Davon hängt ab, was `/public/*` liefert: `hidden`/`kiosk` erscheinen nicht in `/public/races`; `kiosk` braucht den Kiosk-Key (`settings.key`, erzeugt über `/race/{name}/genkey`, per `?key=`, `X-Kiosk-Key`-Header oder im Body); Ergebnisse nur bei `finished`. `settings.key` darf nie in öffentlichen Antworten auftauchen.
+
+### Frontend (`frontend/`)
+
+- Kein Bundler und keine ES-Module, alles teilt sich den globalen Scope. `index.html` lädt nur die öffentlichen Skripte (`js/config.js` → `state.js` → `utils.js` → `api.js` → `loader.js` → `auth.js` → `landing.js` → `app.js`).
+- `js/loader.js` lädt den Rest bei Bedarf:
+  - **Admin-Module** (`ADMIN_SCRIPTS`: table, timer, designer, export, users) über `enterAdminApp()` nach dem Login (vorgeladen beim Öffnen des Login-Fensters). Nie `showAdminApp()` direkt aus öffentlichem Code aufrufen – es existiert erst nach dem Laden. Code, den öffentliche Seiten brauchen (z. B. `hideAllViews`), gehört in `utils.js`/`landing.js`, nicht in ein Admin-Modul.
+  - **Externe Bibliotheken** (`LIBS`: xlsx, pdfjs, pdflib, signaturepad) über `await loadLib('<name>')` direkt vor der Nutzung. Kein `<script>` für sie in `index.html` eintragen.
+  - Nachgeladene Skripte laufen nach `DOMContentLoaded` – dort keine `DOMContentLoaded`-Listener verwenden (betrifft z. B. das noch nicht eingebundene `js/bib.js`).
+- `js/config.js` wählt die API-Basis: auf Port 8000/5002 direkt `:5002`, sonst `/api` (nginx-Proxy).
+- Externe Bibliotheken kommen per CDN (iconify fest, der Rest über `loader.js`). Neue CDN-Hosts müssen in die CSP in `frontend/nginx.conf`.
+- CSS liegt in `css/*.css` und wird per einzelnen `<link>`-Tags eingebunden (parallel): `index.html` alle, `impressum.html`/`datenschutz.html` nur variables/base/layout/components/modals. `style.css` (@import-Sammeldatei) wird von den eigenen Seiten nicht mehr benutzt. Farben in `css/variables.css`.
+- `frontend/Dockerfile` kopiert Dateien per Glob-Muster (`*.html`, `*.js`, `*.png`, …) – neue Dateitypen im Frontend-Root dort ergänzen.
+
+## Doku
+
+Benutzer- und Hoster-Doku liegt im GitHub-Wiki (lokal: `../Multi-Race-Timer.wiki`), nicht im Repo. Bei Änderungen an Env-Variablen, Endpunkten, Rechten oder Bedienung das Wiki mitziehen.
