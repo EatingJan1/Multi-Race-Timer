@@ -18,10 +18,11 @@ cd backend && ../venv/bin/python -m pytest -q                       # alle
 cd backend && ../venv/bin/python -m pytest -q test_smoke.py -k login  # einzelner Test
 ```
 
-- `test_security.py`: Unit-Tests für DB-Layer, Hashing, Sanitizer.
-- `test_smoke.py`: End-to-End über `TestClient`, läuft in einem `tmp_path`-Arbeitsverzeichnis (eigene `var/`, `data/`) und setzt `SECRET_KEY` selbst.
+- `test_security.py`: Unit-Tests für DB-Layer, Hashing, Sanitizer. Schreibt nach `var/`/`data/` im **aktuellen** Ordner – aus `backend/` gestartet also nach `backend/var/`.
+- `test_smoke.py`: End-to-End über `TestClient`, läuft in einem `tmp_path`-Arbeitsverzeichnis (eigene `var/`, `data/`).
+- `conftest.py` setzt `SECRET_KEY` und `MAX_CONTENT_LENGTH`, bevor eine Testdatei `config.py` importiert (config liest Env nur einmal). Prozessweite Zustände wie `db.races._race_store_initialized` müssen beim Ordnerwechsel im Test zurückgesetzt werden.
 
-CI (`.github/workflows/ci.yml`) macht nur `py_compile`, `flake8 --select=E9,F63,F7,F82` und baut beide Docker-Images – Tests laufen dort nicht.
+CI (`.github/workflows/ci.yml`, Python 3.14): `compileall`, `flake8 --select=E9,F63,F7,F82`, pytest (in einem Temp-Ordner), `pip-audit` (schlägt bei bekannten Lücken fehl), `node --check` für alle Frontend-Skripte und Testbuild beider Docker-Images. Dependabot ist bewusst abgeschaltet.
 
 ## Architektur
 

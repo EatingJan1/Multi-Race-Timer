@@ -2,7 +2,7 @@
 Smoke-Tests für die FastAPI-Migration.  Ausführen im Ordner backend/:
 
     pip install pytest httpx
-    pytest tests -q
+    pytest -q
 
 Die Tests laufen in einem temporären Arbeitsverzeichnis (eigene var/ und data/),
 berühren also keine echten Daten. Sie nutzen deine db/users.py und db/races.py.
@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+BACKEND_DIR = os.path.abspath(os.path.dirname(__file__))
 PDF = b'%PDF-1.4\n%fake\n'
 ORIGIN = 'http://localhost'
 
@@ -23,6 +23,10 @@ def env(tmp_path_factory):
     tmp = tmp_path_factory.mktemp('mrt')
     old_cwd = os.getcwd()
     os.chdir(tmp)
+    # config.py legt diese Ordner nur beim ersten Import an. Wurde es schon von einem
+    # anderen Test (z. B. test_security.py) in einem anderen Ordner importiert, fehlen sie hier.
+    for d in ('var', os.path.join('data', 'signed'), os.path.join('data', 'templates')):
+        os.makedirs(d, exist_ok=True)
     os.environ.update({
         'SECRET_KEY': 'test-secret-key-0123456789abcdef0123456789abcdef',
         'MAX_CONTENT_LENGTH': '300000',
@@ -31,6 +35,10 @@ def env(tmp_path_factory):
 
     from fastapi.testclient import TestClient
     from db.users import hash_password, save_users
+    import db.races
+    # Tabellen im neuen Temp-Ordner anlegen lassen, auch wenn ein anderer Test
+    # den Race-Store schon (in einem anderen Ordner) initialisiert hat.
+    db.races._race_store_initialized = False
     import app as app_module
     from security import rate_limiter
 
