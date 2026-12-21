@@ -3,6 +3,16 @@
  */
 
 const startAudio = new Audio('race-start-beeps-125125.mp3');
+startAudio.preload = 'auto';
+// Beginn des „Go“-Tons in der Datei (hoher 990-Hz-Ton nach drei 550-Hz-Pieptönen), gemessen
+// mit ffmpeg: 3,024 s. Bei einer anderen Audiodatei neu messen!
+const START_AUDIO_GO_SEC = 3.024;
+
+// Serverzeit, zu der der Go-Ton erklingt – aus der aktuellen Wiedergabeposition berechnet.
+// So zählen Verzögerungen beim Abspielen oder ein verspäteter Timer nicht mit.
+function goTimeFromAudio() {
+    return serverNow() + (START_AUDIO_GO_SEC - startAudio.currentTime) * 1000;
+}
 
 /* ── Live-Timer ──────────────────────────────────────────────── */
 // Läuft per requestAnimationFrame (pausiert automatisch in versteckten Tabs) und nur,
@@ -119,16 +129,30 @@ async function handleMainAction() {
     if (!p.start_time || p.end_time) {
         if (startMode === 'delayed') {
             if (mainActionBtn) { mainActionBtn.disabled = true; mainActionBtn.textContent = 'WARTE AUF START...'; }
-            // Startzeit jetzt festlegen (Tastendruck + 3 s = Startsignal im Ton). Der Timer unten
-            // sendet sie nur noch; verspätet er sich (Hintergrund-Tab, langsames Gerät), stimmt sie trotzdem.
-            const startAt = new Date(serverNow() + 3000).toISOString();
+            // Startzeit = Moment des Go-Tons. Sie wird aus der Wiedergabeposition des Tons berechnet,
+            // nicht aus dem Tastendruck: Der Browser braucht unterschiedlich lange, bis der Ton läuft.
             startAudio.currentTime = 0;
-            startAudio.play();
+            let goAt = serverNow() + START_AUDIO_GO_SEC * 1000;   // falls kein Ton abgespielt werden kann
+            let audioOk = false;
+            try {
+                await startAudio.play();   // erfüllt, sobald die Wiedergabe begonnen hat
+                audioOk = true;
+                goAt = goTimeFromAudio();
+            } catch (e) {
+                showToast('Startton konnte nicht abgespielt werden – Start ohne Ton in 3 Sekunden.', 'warning');
+            }
             setTimeout(async () => {
-                await apiCall(`/${currentRace}/start/${p.start_number}`, 'POST', { timestamp: startAt });
-                if (mainActionBtn) mainActionBtn.disabled = false;
+                // Kurz vor dem Senden noch einmal aus der Wiedergabeposition nachrechnen (genauer, und
+                // korrekt auch dann, wenn dieser Timer verspätet feuert, solange der Ton noch läuft)
+                if (audioOk && !startAudio.paused && !startAudio.ended) goAt = goTimeFromAudio();
+                const startAt = new Date(Math.round(goAt)).toISOString();
+                try {
+                    await apiCall(`/${currentRace}/start/${p.start_number}`, 'POST', { timestamp: startAt });
+                } finally {
+                    if (mainActionBtn) mainActionBtn.disabled = false;
+                }
                 await fetchParticipants();
-            }, 3000);
+            }, Math.max(0, goAt - serverNow()));
         } else {
             await apiCall(`/${currentRace}/start/${p.start_number}`, 'POST', { timestamp: now });
             await fetchParticipants();
